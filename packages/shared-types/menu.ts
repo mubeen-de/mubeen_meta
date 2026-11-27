@@ -5,6 +5,8 @@ export interface MenuCategoryInput {
   outletId: string;
   name: string;
   description?: string;
+  station_id?: string | null;
+  stationId?: string | null;
 }
 
 export interface MenuItemInput {
@@ -24,6 +26,8 @@ export interface MenuItemInput {
   isVeg?: boolean; // matches schema's MenuItem.isVeg (defaults true in DB if omitted)
   taxRate?: number; // matches schema's MenuItem.taxRate (defaults 5.0 in DB if omitted)
   imageUrl?: string | null;
+  station_id?: string | null;
+  stationId?: string | null;
 }
 
 export interface AvailabilityState {
@@ -58,5 +62,7 @@ export interface MenuItemView {
   taxRate: string;
   isActive: boolean;
   imageUrl?: string | null;
+  station_id?: string | null;
+  stationId?: string | null;
   availability: { isStocked: boolean; stockQty: number; version: number } | null;
 }

@@ -5,22 +5,41 @@ import type { MenuCategoryInput, MenuItemInput, MenuItemView } from "@kapmeta/sh
 export class PrismaMenuCatalogRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async createCategory(input: MenuCategoryInput) {
-    return this.prisma.menuCategory.create({
+  async createCategory(input: MenuCategoryInput & { station_id?: string | null; stationId?: string | null }) {
+    const created = await this.prisma.menuCategory.create({
       data: {
         outletId: input.outletId,
         name: input.name,
         description: input.description,
       },
     });
+    const stationId = input.station_id || input.stationId || null;
+    if (stationId) {
+      await this.prisma.$executeRaw`UPDATE menu_categories SET station_id = ${stationId}::uuid WHERE id = ${created.id}::uuid`.catch(() => {});
+    }
+    return {
+      ...created,
+      station_id: stationId,
+      stationId,
+    };
   }
 
-  async createMenuItem(input: MenuItemInput) {
+  async createMenuItem(input: MenuItemInput & { station_id?: string | null; stationId?: string | null }) {
     const priceMinor = typeof input.priceMinor === "bigint"
       ? input.priceMinor
       : BigInt(input.priceMinor || 0);
     const priceDecimal = (Number(priceMinor) / 100).toFixed(2);
     const taxDecimal = input.taxRate !== undefined ? Number(input.taxRate).toFixed(2) : "5.00";
+
+    let targetStationId = input.station_id || (input as any).stationId || null;
+    if (!targetStationId && input.categoryId) {
+      const catRow = await this.prisma.$queryRaw<Array<{ station_id: string | null }>>`
+        SELECT station_id::text FROM menu_categories WHERE id = ${input.categoryId}::uuid LIMIT 1
+      `.catch(() => []);
+      if (catRow.length > 0 && catRow[0].station_id) {
+        targetStationId = catRow[0].station_id;
+      }
+    }
 
     const created = await this.prisma.menuItem.create({
       data: {
@@ -33,8 +52,15 @@ export class PrismaMenuCatalogRepository {
         isVeg: input.isVeg !== undefined ? input.isVeg : true,
         taxRate: taxDecimal as any,
         imageUrl: input.imageUrl,
+        station_id: targetStationId || undefined,
       },
     });
+
+    if (targetStationId) {
+      await this.prisma.$executeRaw`
+        UPDATE menu_items SET station_id = ${targetStationId}::uuid WHERE id = ${created.id}::uuid
+      `.catch(() => {});
+    }
 
     const parcelPriceMinor =
       input.parcelPriceMinor !== undefined && input.parcelPriceMinor !== null
@@ -86,6 +112,8 @@ export class PrismaMenuCatalogRepository {
       taxRate: (created.taxRate ?? 5.0).toString(),
       isActive: created.isActive,
       imageUrl: (created as any).imageUrl || null,
+      station_id: targetStationId,
+      stationId: targetStationId,
     };
   }
 
@@ -143,6 +171,14 @@ export class PrismaMenuCatalogRepository {
     if (patch.swiggyAvailable !== undefined) {
       await this.prisma.$executeRaw`UPDATE menu_items SET swiggy_available = ${Boolean(patch.swiggyAvailable)} WHERE id = ${itemId}::uuid`.catch(() => {});
     }
+    if (patch.station_id !== undefined || (patch as any).stationId !== undefined) {
+      const stId = patch.station_id !== undefined ? patch.station_id : (patch as any).stationId;
+      if (stId) {
+        await this.prisma.$executeRaw`UPDATE menu_items SET station_id = ${stId}::uuid WHERE id = ${itemId}::uuid`.catch(() => {});
+      } else {
+        await this.prisma.$executeRaw`UPDATE menu_items SET station_id = NULL WHERE id = ${itemId}::uuid`.catch(() => {});
+      }
+    }
 
     return updated;
   }
@@ -156,12 +192,25 @@ export class PrismaMenuCatalogRepository {
     });
   }
 
-  async updateCategory(outletId: string, categoryId: string, patch: { name?: string; description?: string; sortOrder?: number }) {
+  async updateCategory(outletId: string, categoryId: string, patch: { name?: string; description?: string; sortOrder?: number; station_id?: string | null; stationId?: string | null; updateExistingItems?: boolean }) {
     const data: Record<string, unknown> = {};
     if (patch.name !== undefined) data.name = patch.name;
     if (patch.description !== undefined) data.description = patch.description;
     if (patch.sortOrder !== undefined) data.sortOrder = patch.sortOrder;
-    return this.prisma.menuCategory.update({ where: { id: categoryId }, data });
+    const updated = await this.prisma.menuCategory.update({ where: { id: categoryId }, data });
+
+    const stationId = patch.station_id !== undefined ? patch.station_id : patch.stationId;
+    if (stationId !== undefined) {
+      if (stationId) {
+        await this.prisma.$executeRaw`UPDATE menu_categories SET station_id = ${stationId}::uuid WHERE id = ${categoryId}::uuid`.catch(() => {});
+      } else {
+        await this.prisma.$executeRaw`UPDATE menu_categories SET station_id = NULL WHERE id = ${categoryId}::uuid`.catch(() => {});
+      }
+      if (patch.updateExistingItems && stationId) {
+        await this.prisma.$executeRaw`UPDATE menu_items SET station_id = ${stationId}::uuid WHERE category_id = ${categoryId}::uuid AND outlet_id = ${outletId}::uuid`.catch(() => {});
+      }
+    }
+    return { ...updated, station_id: stationId, stationId };
   }
 
   async deleteCategory(outletId: string, categoryId: string) {
@@ -211,10 +260,36 @@ export class PrismaMenuCatalogRepository {
   }
 
   async listCategories(outletId: string) {
-    return this.prisma.menuCategory.findMany({
-      where: { outletId, isActive: true },
-      orderBy: { sortOrder: "asc" },
+    const rows = await this.prisma.$queryRaw<Array<{
+      id: string;
+      outlet_id: string;
+      name: string;
+      description: string | null;
+      sort_order: number;
+      is_active: boolean;
+      station_id: string | null;
+    }>>`
+      SELECT id, outlet_id, name, description, sort_order, is_active, station_id::text
+      FROM menu_categories
+      WHERE outlet_id = ${outletId}::uuid AND is_active = true
+      ORDER BY sort_order ASC, name ASC
+    `.catch(async () => {
+      return this.prisma.menuCategory.findMany({
+        where: { outletId, isActive: true },
+        orderBy: { sortOrder: "asc" },
+      }) as any;
     });
+
+    return rows.map((r: any) => ({
+      id: r.id,
+      outletId: r.outlet_id ?? r.outletId,
+      name: r.name,
+      description: r.description,
+      sortOrder: r.sort_order ?? r.sortOrder ?? 0,
+      isActive: r.is_active ?? r.isActive ?? true,
+      station_id: r.station_id ?? null,
+      stationId: r.station_id ?? null,
+    }));
   }
 
   private async fetchChannelPricingMap(itemIds: string[]) {
@@ -299,6 +374,8 @@ export class PrismaMenuCatalogRepository {
         isActive: isStocked,
         isStocked,
         stockQty,
+        station_id: row.station_id ?? null,
+        stationId: row.station_id ?? null,
         availability: {
           isStocked,
           stockQty,
@@ -343,6 +420,8 @@ export class PrismaMenuCatalogRepository {
         isVeg: Boolean(row.isVeg),
         taxRate: (row.taxRate ?? 5.0).toString(),
         isActive: row.isActive !== false,
+        station_id: row.station_id ?? null,
+        stationId: row.station_id ?? null,
         availability: {
           isStocked: true,
           stockQty: 100,

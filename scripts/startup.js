@@ -42,12 +42,8 @@ const migrationLogPath = path.join(logDir, 'database', `migration-${currentDate}
 
 // 2. Check Database Listener & Run Migrations
 console.log('\x1b[36m[1/4] Verifying database schema and applying migrations...\x1b[0m');
-try {
-  execSync(
-    'powershell.exe -NoProfile -Command "if (!(Test-NetConnection -ComputerName 127.0.0.1 -Port 5432 -InformationLevel Quiet)) { if (Test-Path \'C:\\Program Files\\PostgreSQL\\16\\data\\postmaster.pid\') { $p = (Get-Content \'C:\\Program Files\\PostgreSQL\\16\\data\\postmaster.pid\' -TotalCount 1); if (!(Get-Process -Id $p -ErrorAction SilentlyContinue)) { Remove-Item \'C:\\Program Files\\PostgreSQL\\16\\data\\postmaster.pid\' -Force } }; if (Test-Path \'C:\\Program Files\\PostgreSQL\\16\\bin\\pg_ctl.exe\') { & \'C:\\Program Files\\PostgreSQL\\16\\bin\\pg_ctl.exe\' start -D \'C:\\Program Files\\PostgreSQL\\16\\data\' -o \'-h localhost\' -w -t 60 } }"',
-    { cwd: rootDir, stdio: 'ignore' }
-  );
-} catch (_) {}
+// Database check handled natively
+
 
 try {
   const migrationOut = execSync('node scripts/db-migrate.js', { cwd: rootDir, encoding: 'utf8' });
@@ -66,10 +62,9 @@ try {
 // 3. Clean stale listeners on ports 4001, 4444
 console.log('\x1b[36m[2/4] Checking and clearing port listeners on 4001 and 4444...\x1b[0m');
 try {
-  execSync('powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\shutdown.ps1', {
-    cwd: rootDir,
-    stdio: 'ignore',
-  });
+  if (isWin) {
+    execSync('cmd /c "for /f \\"tokens=5\\" %a in (\'netstat -aon ^| findstr \\":4444 :4001\\"\' ) do taskkill /f /pid %a"', { stdio: 'ignore' });
+  }
 } catch (e) {}
 
 // 4. Safe log appender helper (avoids persistent Windows file-locks)
@@ -179,7 +174,7 @@ async function pollServices() {
   console.log('\n  \x1b[32m[LAUNCH] Opening POS Web UI in default browser (http://localhost:4444)...\x1b[0m');
   try {
     const openCmd = isWin ? 'start http://localhost:4444' : 'open http://localhost:4444';
-    execSync(openCmd, { stdio: 'ignore' });
+    execSync(openCmd, { shell: true, stdio: 'ignore' });
   } catch (e) {}
 
   showDashboard();
@@ -253,13 +248,14 @@ if (process.stdin.isTTY) {
         case 'o':
           console.log('  -> Opening POS Web in browser...');
           try {
-            execSync(isWin ? 'start http://localhost:4444' : 'open http://localhost:4444', { stdio: 'ignore' });
+            execSync(isWin ? 'start http://localhost:4444' : 'open http://localhost:4444', { shell: true, stdio: 'ignore' });
           } catch (e) {}
           break;
         case 'a':
           console.log('  -> Opening API health check...');
           try {
             execSync(isWin ? 'start http://localhost:4001/health' : 'open http://localhost:4001/health', {
+              shell: true,
               stdio: 'ignore',
             });
           } catch (e) {}

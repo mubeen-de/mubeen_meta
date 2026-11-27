@@ -22,6 +22,20 @@ router.get("/categories", requireAuth, requirePermission("menu.read"), async (re
   }
 });
 
+router.get("/stations", requireAuth, requirePermission("menu.read"), async (req: AuthedRequest, res) => {
+  try {
+    const outletId = req.auth!.outletId;
+    const stations = await prisma.station.findMany({
+      where: { outletId },
+      orderBy: { name: "asc" },
+    });
+    res.status(200).json(stations);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "internal error" });
+  }
+});
+
 function serializeMenuItem(item: any) {
   return {
     ...item,
@@ -46,11 +60,16 @@ router.get("/items", requireAuth, requirePermission("menu.read"), async (req: Au
 
 router.post("/categories", requireAuth, requirePermission("menu.category.manage"), async (req: AuthedRequest, res) => {
   try {
-    const { name, description } = req.body;
+    const { name, description, station_id, stationId } = req.body;
     const outletId = req.auth!.outletId;
 
     const catalogRepository = new PrismaMenuCatalogRepository(prisma);
-    const category = await catalogRepository.createCategory({ outletId, name, description });
+    const category = await catalogRepository.createCategory({
+      outletId,
+      name,
+      description,
+      station_id: station_id || stationId,
+    });
 
     res.status(201).json(category);
   } catch (err) {
@@ -77,6 +96,8 @@ router.post("/items", requireAuth, requirePermission("menu.item.manage"), async 
       isVeg,
       taxRate,
       imageUrl,
+      station_id,
+      stationId,
     } = req.body;
     const outletId = req.auth!.outletId;
 
@@ -103,6 +124,7 @@ router.post("/items", requireAuth, requirePermission("menu.item.manage"), async 
       isVeg: typeof isVeg === "boolean" ? isVeg : true,
       taxRate: typeof taxRate === "number" ? taxRate : Number(taxRate || 5),
       imageUrl: imageUrl ? String(imageUrl).trim() : undefined,
+      station_id: station_id || stationId,
     });
 
     res.status(201).json(serializeMenuItem(item));
@@ -387,6 +409,8 @@ router.patch("/items/:id", requireAuth, requirePermission("menu.item.manage"), a
       swiggyAvailable,
       taxRate,
       imageUrl,
+      station_id,
+      stationId,
     } = req.body;
     const item = await catalogRepository.updateMenuItem(outletId, req.params.id, {
       name,
@@ -404,6 +428,7 @@ router.patch("/items/:id", requireAuth, requirePermission("menu.item.manage"), a
       swiggyAvailable,
       taxRate,
       imageUrl: imageUrl !== undefined ? (imageUrl ? String(imageUrl).trim() : null) : undefined,
+      station_id: station_id !== undefined ? station_id : stationId,
     });
     res.status(200).json({ ...item, price: String(item.price ?? "") });
   } catch (err: any) {

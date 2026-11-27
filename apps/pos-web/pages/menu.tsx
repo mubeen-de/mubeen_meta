@@ -17,6 +17,8 @@ interface Category {
   description: string | null;
   sortOrder: number;
   isActive: boolean;
+  station_id?: string | null;
+  stationId?: string | null;
 }
 
 interface MenuItemRow {
@@ -38,7 +40,70 @@ interface MenuItemRow {
   taxRate: string;
   isActive: boolean;
   imageUrl?: string | null;
+  station_id?: string | null;
+  stationId?: string | null;
   availability: { isStocked: boolean; stockQty: number; version: number } | null;
+}
+
+interface KitchenStation {
+  id: string;
+  name: string;
+  outlet_id?: string;
+  printer_ip?: string | null;
+  sla_warning_seconds?: number;
+  sla_breach_seconds?: number;
+}
+
+const DEPT_CONFIGS: Record<string, { name: string; tv: string; icon: string; bg: string; color: string; border: string }> = {
+  "CHINESE": { name: "Chinese Kitchen", tv: "TV 1", icon: "🥢", bg: "#fee2e2", color: "#991b1b", border: "#fca5a5" },
+  "CONTINENTAL_CAFE": { name: "Continental & Cafe", tv: "TV 2", icon: "☕", bg: "#fef3c7", color: "#92400e", border: "#fcd34d" },
+  "INDIAN_MAIN": { name: "Indian & Tandoor", tv: "TV 3", icon: "🥘", bg: "#ffedd5", color: "#9a3412", border: "#fdba74" },
+  "SOUTH_INDIAN": { name: "South Indian & Pantry", tv: "TV 4", icon: "🥞", bg: "#e0e7ff", color: "#3730a3", border: "#a5b4fc" },
+};
+
+function getDeptCodeFromName(name: string): string {
+  const lower = (name || "").toLowerCase();
+  if (lower.includes("chinese") || lower.includes("momo") || lower.includes("noodle") || lower.includes("soup") || lower.includes("manchurian") || lower.includes("spring roll")) return "CHINESE";
+  if (lower.includes("cafe") || lower.includes("continental") || lower.includes("pizza") || lower.includes("burger") || lower.includes("beverage") || lower.includes("coffee") || lower.includes("tea") || lower.includes("pasta") || lower.includes("sandwich") || lower.includes("fries") || lower.includes("frankie") || lower.includes("shake") || lower.includes("garlic")) return "CONTINENTAL_CAFE";
+  if (lower.includes("south") || lower.includes("dosa") || lower.includes("idli") || lower.includes("idly") || lower.includes("vada") || lower.includes("pantry") || lower.includes("chat") || lower.includes("falooda") || lower.includes("softy") || lower.includes("ice cream") || lower.includes("cookies") || lower.includes("parcel")) return "SOUTH_INDIAN";
+  return "INDIAN_MAIN";
+}
+
+function getTvLabel(stationName: string): string {
+  const code = getDeptCodeFromName(stationName);
+  return DEPT_CONFIGS[code]?.tv || "TV 3";
+}
+
+function getStationBadge(
+  stationId?: string | null,
+  stationsList?: KitchenStation[],
+  fallbackCategoryName?: string,
+  fallbackItemName?: string
+) {
+  let stationName = "";
+  if (stationId && stationsList && stationsList.length > 0) {
+    const found = stationsList.find((s) => s.id === stationId);
+    if (found) stationName = found.name;
+  }
+  if (!stationName) {
+    const combined = `${fallbackCategoryName || ""} ${fallbackItemName || ""}`;
+    const code = getDeptCodeFromName(combined);
+    if (code === "CHINESE") stationName = "Chinese Kitchen";
+    else if (code === "CONTINENTAL_CAFE") stationName = "Continental & Cafe";
+    else if (code === "SOUTH_INDIAN") stationName = "South Indian & Pantry";
+    else stationName = "Indian & Tandoor";
+  }
+
+  const code = getDeptCodeFromName(stationName);
+  const cfg = DEPT_CONFIGS[code] || DEPT_CONFIGS["INDIAN_MAIN"];
+  return {
+    name: stationName,
+    tv: cfg.tv,
+    icon: cfg.icon,
+    bg: cfg.bg,
+    color: cfg.color,
+    border: cfg.border,
+  };
 }
 
 function formatPriceMinor(priceMinor?: string | null): string {
@@ -51,6 +116,7 @@ export default function MenuManagement() {
   const { me, loading: authLoading } = useAuthGuard("menu.category.manage");
 
   const [categories, setCategories] = useState<Category[]>([]);
+  const [stations, setStations] = useState<KitchenStation[]>([]);
   const [itemsByCategory, setItemsByCategory] = useState<Record<string, MenuItemRow[]>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -60,10 +126,12 @@ export default function MenuManagement() {
   const [isAddCategoryOpen, setIsAddCategoryOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryDescription, setNewCategoryDescription] = useState("");
+  const [newCategoryStationId, setNewCategoryStationId] = useState("");
   const [savingCategory, setSavingCategory] = useState(false);
 
   const [isAddItemOpen, setIsAddItemOpen] = useState(false);
   const [newItemCategoryId, setNewItemCategoryId] = useState("");
+  const [newItemStationId, setNewItemStationId] = useState("");
   const [newItemName, setNewItemName] = useState("");
   const [newItemShortCode, setNewItemShortCode] = useState("");
   const [newItemDescription, setNewItemDescription] = useState("");
@@ -85,6 +153,7 @@ export default function MenuManagement() {
   const [isEditItemOpen, setIsEditItemOpen] = useState(false);
   const [editItemId, setEditItemId] = useState("");
   const [editItemCategoryId, setEditItemCategoryId] = useState("");
+  const [editItemStationId, setEditItemStationId] = useState("");
   const [editItemName, setEditItemName] = useState("");
   const [editItemShortCode, setEditItemShortCode] = useState("");
   const [editItemDescription, setEditItemDescription] = useState("");
@@ -107,6 +176,8 @@ export default function MenuManagement() {
   const [editCategoryId, setEditCategoryId] = useState("");
   const [editCategoryName, setEditCategoryName] = useState("");
   const [editCategoryDescription, setEditCategoryDescription] = useState("");
+  const [editCategoryStationId, setEditCategoryStationId] = useState("");
+  const [editCategoryUpdateItems, setEditCategoryUpdateItems] = useState(false);
   const [savingEditCategory, setSavingEditCategory] = useState(false);
 
   const [togglingItemId, setTogglingItemId] = useState<string | null>(null);
@@ -183,6 +254,12 @@ export default function MenuManagement() {
   const fetchCategoriesAndItems = () => {
     setLoading(true);
     setLoadError(null);
+    authedFetch("/menu/stations")
+      .then((res) => (res.ok ? res.json() : []))
+      .then((stList: KitchenStation[]) => {
+        if (Array.isArray(stList) && stList.length > 0) setStations(stList);
+      })
+      .catch(() => {});
     authedFetch("/menu/categories")
       .then((res) => {
         if (!res.ok) throw new Error("HTTP error " + res.status);
@@ -233,6 +310,7 @@ export default function MenuManagement() {
         body: JSON.stringify({
           name: trimmed,
           description: newCategoryDescription.trim() || undefined,
+          station_id: newCategoryStationId || undefined,
         }),
       });
       if (!res.ok) {
@@ -242,6 +320,7 @@ export default function MenuManagement() {
       setIsAddCategoryOpen(false);
       setNewCategoryName("");
       setNewCategoryDescription("");
+      setNewCategoryStationId("");
       showToast(`✅ Category "${trimmed}" created`);
       fetchCategoriesAndItems();
     } catch (err: any) {
@@ -252,7 +331,10 @@ export default function MenuManagement() {
   };
 
   const openAddItem = (categoryId?: string) => {
-    setNewItemCategoryId(categoryId || categories[0]?.id || "");
+    const targetCatId = categoryId || categories[0]?.id || "";
+    setNewItemCategoryId(targetCatId);
+    const cat = categories.find((c) => c.id === targetCatId);
+    setNewItemStationId(cat?.station_id || cat?.stationId || "");
     setNewItemName("");
     setNewItemShortCode("");
     setNewItemDescription("");
@@ -300,6 +382,7 @@ export default function MenuManagement() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           categoryId: newItemCategoryId,
+          station_id: newItemStationId || undefined,
           name: nameTrimmed,
           shortCode: newItemShortCode.trim() || undefined,
           description: newItemDescription.trim() || undefined,
@@ -333,6 +416,7 @@ export default function MenuManagement() {
     const baseStr = (Number(BigInt(item.priceMinor)) / 100).toString();
     setEditItemId(item.id);
     setEditItemCategoryId(item.categoryId);
+    setEditItemStationId(item.station_id || item.stationId || "");
     setEditItemName(item.name);
     setEditItemShortCode(item.shortCode || "");
     setEditItemDescription(item.description || "");
@@ -382,6 +466,7 @@ export default function MenuManagement() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           categoryId: editItemCategoryId,
+          station_id: editItemStationId || null,
           name: nameTrimmed,
           shortCode: editItemShortCode.trim() || null,
           description: editItemDescription.trim() || undefined,
@@ -458,6 +543,8 @@ export default function MenuManagement() {
     setEditCategoryId(cat.id);
     setEditCategoryName(cat.name);
     setEditCategoryDescription(cat.description || "");
+    setEditCategoryStationId(cat.station_id || cat.stationId || "");
+    setEditCategoryUpdateItems(false);
     setIsEditCategoryOpen(true);
   };
 
@@ -476,6 +563,8 @@ export default function MenuManagement() {
         body: JSON.stringify({
           name: trimmed,
           description: editCategoryDescription.trim() || undefined,
+          station_id: editCategoryStationId || null,
+          updateExistingItems: editCategoryUpdateItems,
         }),
       });
       if (!res.ok) {
@@ -689,10 +778,34 @@ Desserts,Gulab Jamun,90,true,5,Fried milk dumplings in rose syrup,SKU-006`;
                           className="category-header"
                           onClick={() => setExpandedCategoryId(expanded ? null : cat.id)}
                         >
-                          <div className="category-header-left">
+                          <div className="category-header-left" style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                             <span className={`chevron ${expanded ? "open" : ""}`}>▶</span>
                             <span className="category-name">{cat.name}</span>
                             <span className="category-count">{items.length} items</span>
+                            {(() => {
+                              const badge = getStationBadge(cat.station_id || cat.stationId, stations, cat.name);
+                              return (
+                                <span
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "4px",
+                                    padding: "2px 8px",
+                                    borderRadius: "12px",
+                                    fontSize: "11px",
+                                    fontWeight: 600,
+                                    background: badge.bg,
+                                    color: badge.color,
+                                    border: `1px solid ${badge.border}`,
+                                  }}
+                                  title={`Default KDS TV: ${badge.tv} (${badge.name})`}
+                                >
+                                  <span>{badge.icon}</span>
+                                  <span>{badge.name}</span>
+                                  <span style={{ opacity: 0.85, fontWeight: 700 }}>• {badge.tv}</span>
+                                </span>
+                              );
+                            })()}
                           </div>
                           {cat.description && <span className="category-desc">{cat.description}</span>}
                         </button>
@@ -734,6 +847,7 @@ Desserts,Gulab Jamun,90,true,5,Fried milk dumplings in rose syrup,SKU-006`;
                               <thead>
                                 <tr>
                                   <th>Name</th>
+                                  <th>Kitchen Station</th>
                                   <th>Dine-In</th>
                                   <th>Parcel</th>
                                   <th>Zomato</th>
@@ -775,6 +889,38 @@ Desserts,Gulab Jamun,90,true,5,Fried milk dumplings in rose syrup,SKU-006`;
                                           )}
                                         </div>
                                       </div>
+                                    </td>
+                                    <td>
+                                      {(() => {
+                                        const itemBadge = getStationBadge(
+                                          item.station_id || item.stationId || cat.station_id || cat.stationId,
+                                          stations,
+                                          cat.name,
+                                          item.name
+                                        );
+                                        return (
+                                          <span
+                                            style={{
+                                              display: "inline-flex",
+                                              alignItems: "center",
+                                              gap: "4px",
+                                              padding: "3px 8px",
+                                              borderRadius: "12px",
+                                              fontSize: "11px",
+                                              fontWeight: 600,
+                                              background: itemBadge.bg,
+                                              color: itemBadge.color,
+                                              border: `1px solid ${itemBadge.border}`,
+                                              whiteSpace: "nowrap",
+                                            }}
+                                            title={`Routing to: ${itemBadge.name} on ${itemBadge.tv}`}
+                                          >
+                                            <span>{itemBadge.icon}</span>
+                                            <span>{itemBadge.name}</span>
+                                            <span style={{ opacity: 0.85, fontWeight: 700 }}>• {itemBadge.tv}</span>
+                                          </span>
+                                        );
+                                      })()}
                                     </td>
                                     <td style={{ fontWeight: 700 }}>{formatPriceMinor(item.priceMinor)}</td>
                                     <td>
@@ -865,6 +1011,31 @@ Desserts,Gulab Jamun,90,true,5,Fried milk dumplings in rose syrup,SKU-006`;
                   placeholder="Short description"
                 />
               </label>
+              <label>
+                Kitchen Department (KDS TV Screen)
+                <select
+                  value={newCategoryStationId}
+                  onChange={(e) => setNewCategoryStationId(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: "8px 12px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--border)",
+                    marginTop: "4px",
+                    fontSize: "13px",
+                  }}
+                >
+                  <option value="">-- Auto-Detect / Select Department --</option>
+                  {stations.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name} ({getTvLabel(st.name)})
+                    </option>
+                  ))}
+                </select>
+                <span style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "4px", display: "block" }}>
+                  Items added under this category will automatically route to this KDS TV screen.
+                </span>
+              </label>
               <div className="modal-actions">
                 <button type="button" className="btn-cancel" onClick={() => setIsAddCategoryOpen(false)}>
                   Cancel
@@ -885,10 +1056,42 @@ Desserts,Gulab Jamun,90,true,5,Fried milk dumplings in rose syrup,SKU-006`;
             <form onSubmit={handleAddItem}>
               <label>
                 Category
-                <select value={newItemCategoryId} onChange={(e) => setNewItemCategoryId(e.target.value)}>
+                <select
+                  value={newItemCategoryId}
+                  onChange={(e) => {
+                    const catId = e.target.value;
+                    setNewItemCategoryId(catId);
+                    const cat = categories.find((c) => c.id === catId);
+                    if (cat?.station_id || cat?.stationId) {
+                      setNewItemStationId(cat.station_id || cat.stationId || "");
+                    }
+                  }}
+                >
                   {categories.map((cat) => (
                     <option key={cat.id} value={cat.id}>
                       {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Kitchen Department (KDS TV Screen)
+                <select
+                  value={newItemStationId}
+                  onChange={(e) => setNewItemStationId(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: "8px 12px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--border)",
+                    marginTop: "4px",
+                    fontSize: "13px",
+                  }}
+                >
+                  <option value="">-- Inherit Category Default / Auto-Detect --</option>
+                  {stations.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name} ({getTvLabel(st.name)})
                     </option>
                   ))}
                 </select>
@@ -1129,6 +1332,28 @@ Desserts,Gulab Jamun,90,true,5,Fried milk dumplings in rose syrup,SKU-006`;
                 </select>
               </label>
               <label>
+                Kitchen Department (KDS TV Screen)
+                <select
+                  value={editItemStationId}
+                  onChange={(e) => setEditItemStationId(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: "8px 12px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--border)",
+                    marginTop: "4px",
+                    fontSize: "13px",
+                  }}
+                >
+                  <option value="">-- Inherit Category Default / Auto-Detect --</option>
+                  {stations.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name} ({getTvLabel(st.name)})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
                 Item Name
                 <input
                   type="text"
@@ -1364,6 +1589,46 @@ Desserts,Gulab Jamun,90,true,5,Fried milk dumplings in rose syrup,SKU-006`;
                   onChange={(e) => setEditCategoryDescription(e.target.value)}
                   placeholder="Short description"
                 />
+              </label>
+              <label>
+                Default Kitchen Department (KDS TV Screen)
+                <select
+                  value={editCategoryStationId}
+                  onChange={(e) => setEditCategoryStationId(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: "8px 12px",
+                    borderRadius: "6px",
+                    border: "1px solid var(--border)",
+                    marginTop: "4px",
+                    fontSize: "13px",
+                  }}
+                >
+                  <option value="">-- Select Kitchen Department --</option>
+                  {stations.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name} ({getTvLabel(st.name)})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  marginTop: "8px",
+                  marginBottom: "12px",
+                  fontSize: "13px",
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={editCategoryUpdateItems}
+                  onChange={(e) => setEditCategoryUpdateItems(e.target.checked)}
+                />
+                Update all existing items in this category to this TV screen
               </label>
               <div className="modal-actions">
                 <button type="button" className="btn-cancel" onClick={() => setIsEditCategoryOpen(false)}>
