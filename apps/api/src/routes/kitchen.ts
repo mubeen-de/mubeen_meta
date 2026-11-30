@@ -140,12 +140,49 @@ router.get("/kot", requireAuth, requirePermission("kot.read", "kitchen.kds.view"
       if (isUuid) {
         whereClause.stationId = rawStation;
       } else {
-        const found = await prisma.station.findFirst({
-          where: {
-            outletId: req.auth!.outletId,
-            name: { contains: rawStation, mode: "insensitive" },
-          },
-        });
+        const lower = rawStation.toLowerCase();
+        let found: any = null;
+        if (lower === "indian" || lower.includes("tandoor") || lower === "indian_main") {
+          found = await prisma.station.findFirst({
+            where: {
+              outletId: req.auth!.outletId,
+              name: { contains: "Indian", mode: "insensitive" },
+              NOT: { name: { contains: "South", mode: "insensitive" } },
+            },
+          });
+        } else if (lower === "south" || lower.includes("pantry") || lower === "south_indian") {
+          found = await prisma.station.findFirst({
+            where: {
+              outletId: req.auth!.outletId,
+              name: { contains: "South", mode: "insensitive" },
+            },
+          });
+        } else if (lower === "cafe" || lower.includes("contin") || lower === "continental_cafe") {
+          found = await prisma.station.findFirst({
+            where: {
+              outletId: req.auth!.outletId,
+              OR: [
+                { name: { contains: "Cafe", mode: "insensitive" } },
+                { name: { contains: "Continental", mode: "insensitive" } },
+              ],
+            },
+          });
+        } else if (lower === "chinese") {
+          found = await prisma.station.findFirst({
+            where: {
+              outletId: req.auth!.outletId,
+              name: { contains: "Chinese", mode: "insensitive" },
+            },
+          });
+        } else {
+          found = await prisma.station.findFirst({
+            where: {
+              outletId: req.auth!.outletId,
+              name: { contains: rawStation, mode: "insensitive" },
+            },
+          });
+        }
+
         if (found) {
           whereClause.stationId = found.id;
         } else {
@@ -224,7 +261,7 @@ router.get("/kot", requireAuth, requirePermission("kot.read", "kitchen.kds.view"
             ? (linked?.voidReason ? `❌ CANCELLED: ${linked.voidReason}` : `❌ CANCELLED ITEM`)
             : null;
           const finalNotes = voidNote
-            ? (ki.notes ? `${ki.notes} | ${voidNote}` : voidNote)
+            ? (ki.notes && !ki.notes.includes("CANCELLED") ? `${ki.notes} | ${voidNote}` : (ki.notes || voidNote))
             : (ki.notes || linked?.notes || null);
           return {
             id: ki.id,
@@ -476,7 +513,7 @@ router.patch("/kot/:kotTicketId/status", requireAuth, async (req: AuthedRequest,
           (k) => k.id !== kotTicketId && k.status !== "CANCELLED" && k.status !== "SERVED"
         );
         if (remaining.length === 0) {
-          orderTargetStatus = "HANDED_OVER";
+          orderTargetStatus = ticket.order?.orderType === "DINE_IN" ? "SERVED" : "HANDED_OVER";
           stage = "SERVED";
         } else {
           orderTargetStatus = null;

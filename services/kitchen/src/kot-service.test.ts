@@ -21,6 +21,14 @@ describe("isKotTransitionLegal", () => {
     expect(isKotTransitionLegal("QUEUED", "READY")).toBe(true);
   });
 
+  it("QUEUED -> SERVED is legal (Directly Mark Served / Fast Food)", () => {
+    expect(isKotTransitionLegal("QUEUED", "SERVED")).toBe(true);
+  });
+
+  it("PREPARING -> SERVED is legal (Kitchen Quick Serve)", () => {
+    expect(isKotTransitionLegal("PREPARING", "SERVED")).toBe(true);
+  });
+
   it("SERVED -> anything is illegal (terminal)", () => {
     expect(isKotTransitionLegal("SERVED", "QUEUED")).toBe(false);
     expect(isKotTransitionLegal("SERVED", "PREPARING")).toBe(false);
@@ -105,9 +113,12 @@ describe("transitionKot", () => {
     const repo = makeMockRepo();
     const created = await createKot({ outletId: "outlet-1", orderId: "order-1", lines: [{ menuItemId: "a", quantity: 1 }] }, repo);
 
-    const result = await transitionKot(created[0].id, "SERVED", repo, "user-1");
+    // Transition to SERVED first
+    await transitionKot(created[0].id, "SERVED", repo, "user-1");
+    // Trying to transition from SERVED to PREPARING is illegal
+    const result = await transitionKot(created[0].id, "PREPARING", repo, "user-1");
 
-    expect(result).toEqual({ ok: false, reason: "ILLEGAL_TRANSITION", from: "QUEUED", to: "SERVED" });
+    expect(result).toEqual({ ok: false, reason: "ILLEGAL_TRANSITION", from: "SERVED", to: "PREPARING" });
   });
 
   it("returns NOT_FOUND for a nonexistent kotTicketId", async () => {

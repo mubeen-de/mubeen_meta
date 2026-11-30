@@ -136,7 +136,7 @@ export default function KitchenMonitor() {
     biller: t.stationName ? `${t.stationName} Station` : "Kitchen Station",
     items: t.kotItems.map((it) => ({
       id: it.id,
-      name: it.menuItem.name,
+      name: it.menuItem?.name || (it as any).name || "Item",
       quantity: it.quantity,
       notes: it.notes,
       seatNumber: it.seatNumber ?? (it as any).seat_number ?? null,

@@ -79,6 +79,9 @@ export async function transitionKot(
   if (currentStatus === null) {
     return { ok: false, reason: "NOT_FOUND", to: toStatus };
   }
+  if (currentStatus === toStatus) {
+    return { ok: true, newStatus: toStatus };
+  }
   if (!isKotTransitionLegal(currentStatus, toStatus)) {
     return { ok: false, reason: "ILLEGAL_TRANSITION", from: currentStatus, to: toStatus };
   }

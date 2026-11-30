@@ -30,6 +30,10 @@ export class PrismaKotRepository implements KotRepository {
         map.set(item.id, (item as any).station_id || (item as any).stationId);
         continue;
       }
+      if ((item.category as any)?.station_id || (item.category as any)?.stationId) {
+        map.set(item.id, (item.category as any).station_id || (item.category as any).stationId);
+        continue;
+      }
       const catName = item.category?.name?.toLowerCase() || "";
       const matched = stations.find(
         (s) =>

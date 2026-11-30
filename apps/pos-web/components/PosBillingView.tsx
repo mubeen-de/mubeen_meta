@@ -1981,7 +1981,7 @@ export default function PosBillingView({
                           </div>
                         </div>
 
-                        {runningItems.length === 0 && (kot.items || []).map((kItem) => (
+                        {(kot.items || []).map((kItem) => (
                           <div key={kItem.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.8125rem", padding: "2px 0", marginTop: "3px", borderTop: "1px dotted var(--border, #e2e8f0)" }}>
                             <span>{kItem.quantity}x {kItem.name}</span>
                             <span style={{ fontSize: "10px", color: kItem.status === "SERVED" ? "#059669" : "#64748b" }}>
@@ -1996,12 +1996,10 @@ export default function PosBillingView({
 
                 {runningItems.length > 0 && (
                   <div className="running-section-group">
-                    {tableKots.length === 0 && (
-                      <div className="running-section-header">
-                        <span>🍳 ORDERED ITEMS (Dispatched)</span>
-                        <span>₹{(runningSubtotalMinor / 100).toFixed(2)}</span>
-                      </div>
-                    )}
+                    <div className="running-section-header">
+                      <span>{tableKots.length > 0 ? "📋 ALL ORDERED ITEMS (Total Sent)" : "🍳 ORDERED ITEMS (Dispatched)"}</span>
+                      <span>₹{(runningSubtotalMinor / 100).toFixed(2)}</span>
+                    </div>
                     {runningItems.map((rItem) => (
                       <div key={rItem.id} className="cart-row running-row">
                         <div className="cart-col-item">
