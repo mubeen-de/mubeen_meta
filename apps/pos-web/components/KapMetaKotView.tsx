@@ -17,6 +17,8 @@ export interface KotCardData {
   orderType: "PICK_UP" | "DELIVERY" | "DINE_IN" | "SWIGGY" | "ZOMATO" | "TAKEAWAY";
   orderTypeDisplay?: string;
   orderTag?: string; // e.g. 'b18', 'b14', 'b3', 'A1'
+  tabletName?: string | null;
+  terminalNumber?: string | null;
   initialElapsedSeconds: number; // For MM:SS timer
   biller: string;
   items: KotItemLine[];
@@ -856,22 +858,28 @@ export default function KapMetaKotView({
                             <span className="kds-table-tag">{card.orderTag}</span>
                           )}
                           <span className="kds-kot-num">#{card.kotNo}</span>
+                          <span
+                            className="kds-tablet-tag"
+                            style={{
+                              fontSize: "0.68rem",
+                              fontWeight: 700,
+                              color: "#4338ca",
+                              background: "#eef2ff",
+                              border: "1px solid #c7d2fe",
+                              padding: "2px 6px",
+                              borderRadius: "4px",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "3px",
+                            }}
+                            title="Ordering Tablet/Terminal"
+                          >
+                            📱 {card.tabletName || "Tablet 1"}
+                          </span>
                         </div>
 
-                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                          <button
-                            type="button"
-                            className="btn-kds-print-icon"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handlePrintKot(card);
-                            }}
-                            title={`Print KOT #${card.kotNo}`}
-                          >
-                            🖨️
-                          </button>
-                          <div
-                            className={`kds-timer-badge ${
+                        <div
+                          className={`kds-timer-badge ${
                               isCancelled
                                 ? "timer-cancelled"
                                 : isServed
@@ -894,7 +902,6 @@ export default function KapMetaKotView({
                             <span className="timer-val">{formattedTime}</span>
                           </div>
                         </div>
-                      </div>
 
                       {/* Sub-row: Ordered time below KOT no on the left */}
                       {card.createdAt && (
@@ -1092,37 +1099,43 @@ export default function KapMetaKotView({
                       <span className="kot-no-sublabel">KOT No.</span>
                     </div>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <button
-                        type="button"
-                        className="btn-kds-print-icon"
-                        style={{ padding: "4px 8px", fontSize: "0.95rem" }}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handlePrintKot(card);
-                        }}
-                        title={`Print KOT #${card.kotNo}`}
-                      >
-                        🖨️
-                      </button>
-                      <div className="kot-timer-block">
-                        <span className="kot-time-value">{formattedTime}</span>
-                        <span className="kot-mm-ss-sublabel">{card.status === "SERVED" ? "SERVED" : card.status === "CANCELLED" ? "CANCELLED" : "MM : SS"}</span>
-                      </div>
+                    <div className="kot-timer-block">
+                      <span className="kot-time-value">{formattedTime}</span>
+                      <span className="kot-mm-ss-sublabel">{card.status === "SERVED" ? "SERVED" : card.status === "CANCELLED" ? "CANCELLED" : "MM : SS"}</span>
                     </div>
                   </div>
 
                   {/* Card Body / Metadata */}
                   <div className="card-inner-body">
-                    {/* Optional Token / Bill Tag + Order Time */}
+                    {/* Optional Token / Bill Tag + Tablet Origin + Order Time */}
                     <div className="order-tag-line" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      {card.orderTag ? (
-                        <span className="order-tag-text">{card.orderTag}</span>
-                      ) : (
-                        <span className="order-tag-text" style={{ background: "#f8fafc", color: "#64748b", border: "1px solid #e2e8f0" }}>
-                          {card.orderTypeDisplay || "Direct"}
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        {card.orderTag ? (
+                          <span className="order-tag-text">{card.orderTag}</span>
+                        ) : (
+                          <span className="order-tag-text" style={{ background: "#f8fafc", color: "#64748b", border: "1px solid #e2e8f0" }}>
+                            {card.orderTypeDisplay || "Direct"}
+                          </span>
+                        )}
+                        <span
+                          className="kot-tablet-tag"
+                          style={{
+                            fontSize: "0.72rem",
+                            fontWeight: 700,
+                            color: "#4338ca",
+                            background: "#eef2ff",
+                            padding: "2px 7px",
+                            borderRadius: "4px",
+                            border: "1px solid #c7d2fe",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "3px",
+                          }}
+                          title="Tablet / Terminal where this order was placed"
+                        >
+                          📱 {card.tabletName || "Tablet 1"}
                         </span>
-                      )}
+                      </div>
                       {card.createdAt && (
                         <span
                           className="kot-ordered-time"
@@ -1157,6 +1170,9 @@ export default function KapMetaKotView({
                       <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                         <span className="biller-user-icon">👤</span>
                         <span className="biller-name-text">{card.biller}</span>
+                        <span style={{ fontSize: "0.68rem", color: "#4f46e5", fontWeight: 700, background: "#f5f3ff", border: "1px solid #ddd6fe", padding: "1px 5px", borderRadius: "3px" }}>
+                          📱 {card.tabletName || "Tablet 1"}
+                        </span>
                       </div>
                       {card.createdAt && (
                         <span style={{ fontSize: "0.68rem", color: "#64748b", fontWeight: 600 }}>

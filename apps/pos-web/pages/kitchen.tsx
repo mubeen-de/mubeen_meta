@@ -32,6 +32,9 @@ interface KOTTicket {
   kotItems: KOTItem[];
   orderType: string;
   tableNumber: string | null;
+  tabletName?: string | null;
+  terminalNumber?: string | null;
+  waiterName?: string | null;
   slaWarningSeconds: number;
   slaBreachSeconds: number;
 }
@@ -143,6 +146,8 @@ export default function KitchenMonitor() {
         : undefined,
       initialElapsedSeconds: elapsedSeconds,
       biller: t.stationName ? `${t.stationName} Station` : "Kitchen Station",
+      tabletName: t.tabletName || (t.terminalNumber ? `Tablet: ${t.terminalNumber}` : "Tablet 1"),
+      waiterName: t.waiterName || undefined,
       items: t.kotItems.map((it) => ({
         id: it.id,
         name: it.menuItem?.name || (it as any).name || "Item",

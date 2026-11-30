@@ -210,6 +210,8 @@ router.get("/kot", requireAuth, requirePermission("kot.read", "kitchen.kds.view"
             orderType: true,
             status: true,
             diningTableId: true,
+            terminalNumber: true,
+            waiterId: true,
             diningTable: { select: { id: true, tableNumber: true, status: true, isActive: true } },
           },
         },
@@ -234,28 +236,60 @@ router.get("/kot", requireAuth, requirePermission("kot.read", "kitchen.kds.view"
       : [];
     const orderItemMap = new Map(orderItems.map((oi) => [oi.id, oi]));
 
+    const waiterIds = Array.from(
+      new Set(validTickets.map((t) => t.order?.waiterId).filter(Boolean))
+    ) as string[];
+    const waiterUsers = waiterIds.length > 0
+      ? await prisma.user.findMany({
+          where: { id: { in: waiterIds } },
+          select: { id: true, firstName: true, lastName: true },
+        }).catch(() => [])
+      : [];
+    const waiterMap = new Map(
+      waiterUsers.map((u) => [u.id, `${u.firstName || ''} ${u.lastName || ''}`.trim()])
+    );
+
     const labels = new Map<string, string>();
 
     res.status(200).json(
-      validTickets.map((t) => ({
-        id: t.id,
-        orderId: t.orderId,
-        ticketNumber: t.ticketNumber,
-        stationId: t.stationId,
-        stationName: t.station?.name ?? null,
-        slaWarningSeconds: t.station?.slaWarningSeconds ?? 600,
-        slaBreachSeconds: t.station?.slaBreachSeconds ?? 900,
-        status: (t.order?.status === "CANCELLED" ? "CANCELLED" : t.status),
-        createdAt: t.createdAt,
-        servedAt: t.servedAt,
-        updatedAt: t.updatedAt,
-        orderType: t.order?.orderType ?? "DINE_IN",
-        tableNumber:
-          (t.order as any)?.table_number ||
-          (t.order?.diningTable ? labels.get((t.order.diningTable as any)?.mergeGroupId) : null) ||
-          t.order?.diningTable?.tableNumber ||
-          null,
-        kotItems: t.kotItems.map((ki) => {
+      validTickets.map((t) => {
+        const rawTerminal = t.order?.terminalNumber;
+        const waiter = t.order?.waiterId ? waiterMap.get(t.order.waiterId) : null;
+        let tabletName = "Tablet 1";
+        if (rawTerminal) {
+          if (/^cp\d+$/i.test(rawTerminal)) {
+            tabletName = `Tablet ${rawTerminal.toUpperCase().replace(/^CP/, "#")}`;
+          } else if (/^pos/i.test(rawTerminal)) {
+            tabletName = rawTerminal;
+          } else {
+            tabletName = `Tablet: ${rawTerminal}`;
+          }
+        } else if (waiter) {
+          tabletName = `Captain: ${waiter}`;
+        }
+
+        return {
+          id: t.id,
+          orderId: t.orderId,
+          ticketNumber: t.ticketNumber,
+          stationId: t.stationId,
+          stationName: t.station?.name ?? null,
+          slaWarningSeconds: t.station?.slaWarningSeconds ?? 600,
+          slaBreachSeconds: t.station?.slaBreachSeconds ?? 900,
+          status: (t.order?.status === "CANCELLED" ? "CANCELLED" : t.status),
+          createdAt: t.createdAt,
+          servedAt: t.servedAt,
+          updatedAt: t.updatedAt,
+          orderType: t.order?.orderType ?? "DINE_IN",
+          tableNumber:
+            (t.order as any)?.table_number ||
+            (t.order?.diningTable ? labels.get((t.order.diningTable as any)?.mergeGroupId) : null) ||
+            t.order?.diningTable?.tableNumber ||
+            null,
+          tabletName,
+          terminalNumber: t.order?.terminalNumber || null,
+          waiterName: waiter || null,
+          kotItems: t.kotItems.map((ki) => {
           const linked = ki.orderItemId ? orderItemMap.get(ki.orderItemId) : null;
           const isItemVoided = linked?.isVoided === true;
           const voidNote = isItemVoided
