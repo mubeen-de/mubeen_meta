@@ -230,9 +230,9 @@ router.get("/kot", requireAuth, requirePermission("kot.read", "kitchen.kds.view"
 
     const orderItems = allOrderItemIds.length > 0
       ? await prisma.orderItem.findMany({
-          where: { id: { in: allOrderItemIds } },
-          select: { id: true, notes: true, seatNumber: true, isVoided: true, voidReason: true },
-        }).catch(() => [])
+        where: { id: { in: allOrderItemIds } },
+        select: { id: true, notes: true, seatNumber: true, isVoided: true, voidReason: true },
+      }).catch(() => [])
       : [];
     const orderItemMap = new Map(orderItems.map((oi) => [oi.id, oi]));
 
@@ -241,9 +241,9 @@ router.get("/kot", requireAuth, requirePermission("kot.read", "kitchen.kds.view"
     ) as string[];
     const waiterUsers = waiterIds.length > 0
       ? await prisma.user.findMany({
-          where: { id: { in: waiterIds } },
-          select: { id: true, firstName: true, lastName: true },
-        }).catch(() => [])
+        where: { id: { in: waiterIds } },
+        select: { id: true, firstName: true, lastName: true },
+      }).catch(() => [])
       : [];
     const waiterMap = new Map(
       waiterUsers.map((u) => [u.id, `${u.firstName || ''} ${u.lastName || ''}`.trim()])
@@ -290,30 +290,31 @@ router.get("/kot", requireAuth, requirePermission("kot.read", "kitchen.kds.view"
           terminalNumber: t.order?.terminalNumber || null,
           waiterName: waiter || null,
           kotItems: t.kotItems.map((ki) => {
-          const linked = ki.orderItemId ? orderItemMap.get(ki.orderItemId) : null;
-          const isItemVoided = linked?.isVoided === true;
-          const voidNote = isItemVoided
-            ? (linked?.voidReason ? `❌ CANCELLED: ${linked.voidReason}` : `❌ CANCELLED ITEM`)
-            : null;
-          const finalNotes = voidNote
-            ? (ki.notes && !ki.notes.includes("CANCELLED") ? `${ki.notes} | ${voidNote}` : (ki.notes || voidNote))
-            : (ki.notes || linked?.notes || null);
-          return {
-            id: ki.id,
-            quantity: isItemVoided ? 0 : ki.quantity,
-            notes: finalNotes,
-            course: ki.course,
-            seatNumber: (ki as any).seatNumber ?? (ki as any).seat_number ?? linked?.seatNumber ?? null,
-            servedAt: ki.servedAt,
-            menuItem: { name: ki.menuItem?.name ?? "Unknown Item" },
-          };
-        }),
-      }))
+            const linked = ki.orderItemId ? orderItemMap.get(ki.orderItemId) : null;
+            const isItemVoided = linked?.isVoided === true;
+            const voidNote = isItemVoided
+              ? (linked?.voidReason ? `❌ CANCELLED: ${linked.voidReason}` : `❌ CANCELLED ITEM`)
+              : null;
+            const finalNotes = voidNote
+              ? (ki.notes && !ki.notes.includes("CANCELLED") ? `${ki.notes} | ${voidNote}` : (ki.notes || voidNote))
+              : (ki.notes || linked?.notes || null);
+            return {
+              id: ki.id,
+              quantity: isItemVoided ? 0 : ki.quantity,
+              notes: finalNotes,
+              course: ki.course,
+              seatNumber: (ki as any).seatNumber ?? (ki as any).seat_number ?? linked?.seatNumber ?? null,
+              servedAt: ki.servedAt,
+              menuItem: { name: ki.menuItem?.name ?? "Unknown Item" },
+            };
+          }),
+        };
+      })
     );
   } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "internal error" });
-  }
+  console.error(err);
+  res.status(500).json({ error: "internal error" });
+}
 });
 
 // Columns that landed after the checked-in Prisma client was generated
@@ -329,7 +330,7 @@ async function loadKotBillPrintedAt(kotIds: string[]): Promise<Map<string, Date 
       select: { id: true, billPrintedAt: true },
     });
     for (const r of rows) map.set(r.id, r.billPrintedAt ?? null);
-  } catch {}
+  } catch { }
   return map;
 }
 
@@ -350,7 +351,7 @@ async function loadOrderCustomerFields(
         billPrintedAt: r.billPrintedAt ?? null,
       });
     }
-  } catch {}
+  } catch { }
   return map;
 }
 
@@ -423,11 +424,11 @@ router.get("/kot/history", requireAuth, requirePermission("kot.read", "kitchen.k
       loadOrderCustomerFields(orderIds),
       customerIds.length
         ? (prisma.customer as any)
-            .findMany({
-              where: { id: { in: customerIds } },
-              select: { id: true, name: true, firstName: true, lastName: true, phone: true },
-            })
-            .catch(() => [])
+          .findMany({
+            where: { id: { in: customerIds } },
+            select: { id: true, name: true, firstName: true, lastName: true, phone: true },
+          })
+          .catch(() => [])
         : Promise.resolve([]),
     ]);
 
@@ -652,7 +653,7 @@ router.post("/kot/:kotTicketId/print", requireAuth, requirePermission("kot.read"
     await prisma.kOTTicket.update({
       where: { id: kotTicketId },
       data: { billPrintedAt: new Date() },
-    }).catch(() => {});
+    }).catch(() => { });
 
     res.status(200).json({
       ok: true,
@@ -809,24 +810,24 @@ router.get("/analytics", requireAuth, requirePermission("report.read"), async (r
     // of a number with no reference point.
     const overallAvgMs = tickets.length
       ? (() => {
-          const all: number[] = [];
-          for (const t of tickets) {
-            const q = t.statusHistory.find((h) => h.status === "QUEUED")?.createdAt;
-            const r = t.statusHistory.find((h) => h.status === "READY")?.createdAt;
-            if (q && r) all.push(r.getTime() - q.getTime());
-          }
-          return all.length ? all.reduce((a, b) => a + b, 0) / all.length : null;
-        })()
+        const all: number[] = [];
+        for (const t of tickets) {
+          const q = t.statusHistory.find((h) => h.status === "QUEUED")?.createdAt;
+          const r = t.statusHistory.find((h) => h.status === "READY")?.createdAt;
+          if (q && r) all.push(r.getTime() - q.getTime());
+        }
+        return all.length ? all.reduce((a, b) => a + b, 0) / all.length : null;
+      })()
       : null;
     const previousSince = new Date(since.getTime() - rangeMs);
     const previousAvgMs = await computeAggregate(outletId, previousSince, since);
     const comparison =
       overallAvgMs !== null && previousAvgMs !== null
         ? {
-            currentAvgMinutes: toMinutes(overallAvgMs),
-            previousAvgMinutes: toMinutes(previousAvgMs),
-            deltaPercent: Math.round(((overallAvgMs - previousAvgMs) / previousAvgMs) * 1000) / 10,
-          }
+          currentAvgMinutes: toMinutes(overallAvgMs),
+          previousAvgMinutes: toMinutes(previousAvgMs),
+          deltaPercent: Math.round(((overallAvgMs - previousAvgMs) / previousAvgMs) * 1000) / 10,
+        }
         : null;
 
     // Enhancement: tickets still cooking right now that are already past
