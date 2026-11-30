@@ -233,6 +233,84 @@ tablesRouter.get("/tables/merge-groups", requireAuth, async (req: AuthedRequest,
   }
 });
 
+// GET /tables/summary-counts - Real-time operational summary counts for header HUD (Kitchen pending KOTs, Online aggregator orders, Table occupancy)
+tablesRouter.get("/tables/summary-counts", requireAuth, async (req: AuthedRequest, res) => {
+  try {
+    const outletId = req.auth!.outletId;
+
+    // 1. Kitchen pending / running KOTs
+    // Active KOT tickets currently in kitchen awaiting or undergoing preparation
+    const kitchenPendingKots = await prisma.kOTTicket.count({
+      where: {
+        outletId,
+        status: { in: ["QUEUED", "PREPARING", "READY"] },
+      },
+    }).catch(() => 0);
+
+    // 2. Online aggregator / delivery pending orders (Swiggy, Zomato, ONDC, Delivery)
+    // currently active and awaiting fulfillment
+    const aggregatorPendingOrders = await prisma.order.count({
+      where: {
+        outletId,
+        status: {
+          in: [
+            "PLACED",
+            "CONFIRMED",
+            "KOT_CREATED",
+            "IN_PREPARATION",
+            "READY",
+            "OUT_FOR_DELIVERY",
+            "DISPATCHED",
+            "QUEUED",
+          ],
+        },
+        OR: [
+          { orderType: { in: ["AGGREGATOR", "DELIVERY"] } },
+          { orderNumber: { startsWith: "ZOMATO-" } },
+          { orderNumber: { startsWith: "SWIGGY-" } },
+        ],
+      },
+    }).catch(() => 0);
+
+    // 3. Table counts
+    const tables = await (prisma.diningTable as any).findMany({
+      where: { outletId, isActive: true },
+      select: { id: true, status: true },
+    }).catch(() => []);
+
+    const totalTables = tables.length;
+
+    // Occupied tables: tables with active open orders
+    const activeOrders = await prisma.order.findMany({
+      where: {
+        outletId,
+        diningTableId: { not: null },
+        status: {
+          in: ["PLACED", "CONFIRMED", "KOT_CREATED", "IN_PREPARATION", "READY", "SERVED"],
+        },
+      },
+      select: { diningTableId: true },
+    }).catch(() => []);
+
+    const occupiedTableIds = new Set(activeOrders.map((o: any) => o.diningTableId).filter(Boolean));
+    const occupiedTables = occupiedTableIds.size;
+    const reservedTables = tables.filter((t: any) => t.status === "RESERVED").length;
+    const vacantTables = Math.max(0, totalTables - occupiedTables - reservedTables);
+
+    res.status(200).json({
+      kitchenPendingKots,
+      aggregatorPendingOrders,
+      totalTables,
+      occupiedTables,
+      reservedTables,
+      vacantTables,
+    });
+  } catch (err: any) {
+    console.error("Error fetching table summary counts:", err);
+    res.status(500).json({ error: "Failed to fetch summary counts" });
+  }
+});
+
 // GET /tables - Occupancy is a projection of open orders, never stored dining_tables.status alone
 tablesRouter.get("/tables", requireAuth, async (req: AuthedRequest, res) => {
   try {
