@@ -184,10 +184,13 @@ export default function PosBillingView({
 
   // Strict restaurant rule: Customer cannot pay and cashier cannot collect bill amount while order is in KOT (unserved in kitchen)
   const hasUnservedKots = useMemo(() => {
-    // 1. If we have KOT tickets for this table/order, check if ANY are unserved
+    // 1. If we have KOT tickets for this table/order, check if ANY are unserved (ignoring cancelled KOTs or fully voided items)
     if (tableKots.length > 0) {
-      return tableKots.some((kot) =>
-        ["QUEUED", "KOT_CREATED", "PENDING", "PREPARING", "IN_PREPARATION", "COOKING", "READY"].includes(kot.status)
+      return tableKots.some(
+        (kot) =>
+          kot.status !== "CANCELLED" &&
+          (kot.items || []).some((it) => Number(it.quantity || 0) > 0 && it.status !== "SERVED" && it.status !== "CANCELLED") &&
+          ["QUEUED", "KOT_CREATED", "PENDING", "PREPARING", "IN_PREPARATION", "COOKING", "READY"].includes(kot.status)
       );
     }
     // 2. If table kitchen stage indicates active preparation
@@ -787,59 +790,16 @@ export default function PosBillingView({
             const ordRes = await authedFetch(`/orders/${matched.activeOrderId}`);
             if (ordRes.ok) {
               const ord = await ordRes.json();
-              setActiveOrder(ord);
-              if (ord.items && Array.isArray(ord.items)) {
-                const activeOnly = ord.items.filter((it: any) => !it.isVoided && !it.is_voided);
-                setRunningItems(
-                  activeOnly.map((it: any) => ({
-                    id: it.id,
-                    menuItemName: it.menuItemName || it.item_name || it.name,
-                    quantity: it.quantity,
-                    unitPriceMinor: Number(it.unitPriceMinor || it.unitPrice || 0),
-                    subtotalMinor: Number(it.subtotalMinor || it.subtotal || (it.quantity * it.unitPriceMinor) || 0),
-                    status: it.kitchenStatus || it.status || "KOT_SENT",
-                    notes: it.notes,
-                  }))
-                );
-              }
-
-              // Also load KOT tickets for granular multi-wave display
-              if (ord.kots && Array.isArray(ord.kots) && ord.kots.length > 0) {
-                setTableKots(ord.kots);
-              } else if (matched.currentOrder?.kots && Array.isArray(matched.currentOrder.kots) && matched.currentOrder.kots.length > 0) {
-                setTableKots(matched.currentOrder.kots);
+              if (ord.status === "CANCELLED") {
+                // If the entire order is cancelled, clear the active order & running items from cashier table view
+                setActiveOrder(null);
+                setRunningItems([]);
+                setTableKots([]);
+                setTableKitchenStage(null);
               } else {
-                const kotRes = await authedFetch(`/kitchen/kot?orderNumber=${ord.orderNumber || ""}`);
-                if (kotRes.ok) {
-                  const allKots = await kotRes.json();
-                  const matchedKots = (allKots || []).filter((k: any) => k.orderId === matched.activeOrderId);
-                  setTableKots(
-                    matchedKots.map((k: any) => ({
-                      id: k.id,
-                      ticketNumber: k.ticketNumber,
-                      status: k.status,
-                      createdAt: k.createdAt,
-                      items: (k.kotItems || []).map((ki: any) => ({
-                        id: ki.id,
-                        name: ki.menuItem?.name || "Item",
-                        quantity: ki.quantity,
-                        status: ki.servedAt ? "SERVED" : k.status,
-                      })),
-                    }))
-                  );
-                }
-              }
-            }
-          } else {
-            const byTable = await authedFetch(`/orders/by-table/${matched.id}/active`);
-            if (byTable.ok) {
-              const live = await byTable.json();
-              const ordRes = await authedFetch(`/orders/${live.id}`);
-              if (ordRes.ok) {
-                const ord = await ordRes.json();
                 setActiveOrder(ord);
                 if (ord.items && Array.isArray(ord.items)) {
-                  const activeOnly = ord.items.filter((it: any) => !it.isVoided && !it.is_voided);
+                  const activeOnly = ord.items.filter((it: any) => !it.isVoided && !it.is_voided && Number(it.quantity || 0) > 0);
                   setRunningItems(
                     activeOnly.map((it: any) => ({
                       id: it.id,
@@ -852,8 +812,66 @@ export default function PosBillingView({
                     }))
                   );
                 }
-                if (ord.kots && Array.isArray(ord.kots)) {
+
+                // Also load KOT tickets for granular multi-wave display
+                if (ord.kots && Array.isArray(ord.kots) && ord.kots.length > 0) {
                   setTableKots(ord.kots);
+                } else if (matched.currentOrder?.kots && Array.isArray(matched.currentOrder.kots) && matched.currentOrder.kots.length > 0) {
+                  setTableKots(matched.currentOrder.kots);
+                } else {
+                  const kotRes = await authedFetch(`/kitchen/kot?orderNumber=${ord.orderNumber || ""}`);
+                  if (kotRes.ok) {
+                    const allKots = await kotRes.json();
+                    const matchedKots = (allKots || []).filter((k: any) => k.orderId === matched.activeOrderId);
+                    setTableKots(
+                      matchedKots.map((k: any) => ({
+                        id: k.id,
+                        ticketNumber: k.ticketNumber,
+                        status: k.status,
+                        createdAt: k.createdAt,
+                        items: (k.kotItems || []).map((ki: any) => ({
+                          id: ki.id,
+                          name: ki.menuItem?.name || "Item",
+                          quantity: ki.quantity,
+                          status: ki.servedAt ? "SERVED" : (ki.quantity === 0 || k.status === "CANCELLED" ? "CANCELLED" : k.status),
+                        })),
+                      }))
+                    );
+                  }
+                }
+              }
+            }
+          } else {
+            const byTable = await authedFetch(`/orders/by-table/${matched.id}/active`);
+            if (byTable.ok) {
+              const live = await byTable.json();
+              const ordRes = await authedFetch(`/orders/${live.id}`);
+              if (ordRes.ok) {
+                const ord = await ordRes.json();
+                if (ord.status === "CANCELLED") {
+                  setActiveOrder(null);
+                  setRunningItems([]);
+                  setTableKots([]);
+                  setTableKitchenStage(null);
+                } else {
+                  setActiveOrder(ord);
+                  if (ord.items && Array.isArray(ord.items)) {
+                    const activeOnly = ord.items.filter((it: any) => !it.isVoided && !it.is_voided && Number(it.quantity || 0) > 0);
+                    setRunningItems(
+                      activeOnly.map((it: any) => ({
+                        id: it.id,
+                        menuItemName: it.menuItemName || it.item_name || it.name,
+                        quantity: it.quantity,
+                        unitPriceMinor: Number(it.unitPriceMinor || it.unitPrice || 0),
+                        subtotalMinor: Number(it.subtotalMinor || it.subtotal || (it.quantity * it.unitPriceMinor) || 0),
+                        status: it.kitchenStatus || it.status || "KOT_SENT",
+                        notes: it.notes,
+                      }))
+                    );
+                  }
+                  if (ord.kots && Array.isArray(ord.kots)) {
+                    setTableKots(ord.kots);
+                  }
                 }
               }
             } else {
@@ -2095,6 +2113,11 @@ export default function PosBillingView({
                             >
                               🖨️
                             </button>
+                            {kot.status === "CANCELLED" && (
+                              <span style={{ background: "#fef2f2", color: "#dc2626", border: "1px solid #fecaca", padding: "1px 6px", borderRadius: "4px", fontWeight: 700, fontSize: "10px" }}>
+                                ❌ CANCELLED
+                              </span>
+                            )}
                             {kot.status === "SERVED" && (
                               <span style={{ background: "#ecfdf5", color: "#059669", border: "1px solid #a7f3d0", padding: "1px 6px", borderRadius: "4px", fontWeight: 700, fontSize: "10px" }}>
                                 ✅ SERVED
@@ -2116,7 +2139,7 @@ export default function PosBillingView({
                               </span>
                             )}
 
-                            {kot.status !== "SERVED" && (
+                            {kot.status !== "SERVED" && kot.status !== "CANCELLED" && (kot.items || []).some((it) => Number(it.quantity || 0) > 0) && (
                               <button
                                 type="button"
                                 style={{
@@ -2138,14 +2161,37 @@ export default function PosBillingView({
                           </div>
                         </div>
 
-                        {(kot.items || []).map((kItem) => (
-                          <div key={kItem.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.8125rem", padding: "2px 0", marginTop: "3px", borderTop: "1px dotted var(--border, #e2e8f0)" }}>
-                            <span>{kItem.quantity}x {kItem.name}</span>
-                            <span style={{ fontSize: "10px", color: kItem.status === "SERVED" ? "#059669" : "#64748b" }}>
-                              {kItem.status === "SERVED" ? "Served" : "In Kitchen"}
-                            </span>
-                          </div>
-                        ))}
+                        {(kot.items || []).map((kItem) => {
+                          const isItemCancelled = Number(kItem.quantity || 0) === 0 || kItem.status === "CANCELLED" || kot.status === "CANCELLED";
+                          return (
+                            <div
+                              key={kItem.id}
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "center",
+                                fontSize: "0.8125rem",
+                                padding: "2px 0",
+                                marginTop: "3px",
+                                borderTop: "1px dotted var(--border, #e2e8f0)",
+                                opacity: isItemCancelled ? 0.6 : 1,
+                              }}
+                            >
+                              <span style={{ textDecoration: isItemCancelled ? "line-through" : "none", color: isItemCancelled ? "#94a3b8" : "inherit" }}>
+                                {Number(kItem.quantity || 0) > 0 ? `${kItem.quantity}x ` : ""}{kItem.name} {isItemCancelled ? "(Void)" : ""}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: "10px",
+                                  fontWeight: isItemCancelled ? 700 : 500,
+                                  color: isItemCancelled ? "#dc2626" : kItem.status === "SERVED" ? "#059669" : "#64748b",
+                                }}
+                              >
+                                {isItemCancelled ? "❌ Cancelled" : kItem.status === "SERVED" ? "Served" : "In Kitchen"}
+                              </span>
+                            </div>
+                          );
+                        })}
                       </div>
                     ))}
                   </div>

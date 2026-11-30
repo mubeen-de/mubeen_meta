@@ -120,16 +120,17 @@ router.get("/kot", requireAuth, requirePermission("kot.read", "kitchen.kds.view"
         OR: searchConditions,
       };
     } else {
-      // Live tickets, plus anything SERVED within the last 2 hours so recent tickets
-      // (or tickets erroneously marked served by earlier logic) remain visible
-      const recallCutoff = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      // Live tickets, plus anything SERVED or CANCELLED within the last 24 hours so recent tickets
+      // remain visible on KDS even after being served or cancelled
+      const recallCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
       whereClause = {
         outletId: req.auth!.outletId,
+        createdAt: { gte: recallCutoff },
         OR: [
           { status: { in: ["QUEUED", "PREPARING", "READY"] } },
-          { status: "SERVED", servedAt: { gt: recallCutoff } },
-          { status: "CANCELLED", updatedAt: { gt: recallCutoff } },
-          { order: { status: "CANCELLED", updatedAt: { gt: recallCutoff } } },
+          { status: "SERVED" },
+          { status: "CANCELLED" },
+          { order: { status: "CANCELLED" } },
         ],
       };
     }
