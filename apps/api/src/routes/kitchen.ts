@@ -248,6 +248,7 @@ router.get("/kot", requireAuth, requirePermission("kot.read", "kitchen.kds.view"
         status: (t.order?.status === "CANCELLED" ? "CANCELLED" : t.status),
         createdAt: t.createdAt,
         servedAt: t.servedAt,
+        updatedAt: t.updatedAt,
         orderType: t.order?.orderType ?? "DINE_IN",
         tableNumber:
           (t.order as any)?.table_number ||

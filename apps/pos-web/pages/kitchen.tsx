@@ -28,6 +28,7 @@ interface KOTTicket {
   status: "QUEUED" | "PREPARING" | "READY" | "SERVED" | "CANCELLED";
   createdAt: string;
   servedAt: string | null;
+  updatedAt?: string | null;
   kotItems: KOTItem[];
   orderType: string;
   tableNumber: string | null;
@@ -116,34 +117,45 @@ export default function KitchenMonitor() {
     }
   };
 
-  const liveDbTickets: KotCardData[] = tickets.map((t, idx) => ({
-    id: t.id,
-    kotNo: t.ticketNumber || String(idx + 1),
-    orderType: (t.orderType as any) || "PICK_UP",
-    orderTypeDisplay:
-      t.orderType === "DINE_IN"
-        ? "Dine In"
-        : t.orderType === "DELIVERY"
-        ? "Delivery"
-        : "Pick Up",
-    orderTag: t.tableNumber
-      ? (/^\d+$/.test(t.tableNumber) ? `b${t.tableNumber}` : t.tableNumber)
-      : undefined,
-    initialElapsedSeconds: Math.max(
-      0,
-      Math.floor((now - new Date(t.createdAt).getTime()) / 1000)
-    ),
-    biller: t.stationName ? `${t.stationName} Station` : "Kitchen Station",
-    items: t.kotItems.map((it) => ({
-      id: it.id,
-      name: it.menuItem?.name || (it as any).name || "Item",
-      quantity: it.quantity,
-      notes: it.notes,
-      seatNumber: it.seatNumber ?? (it as any).seat_number ?? null,
-    })),
-    status: t.status,
-    createdAt: t.createdAt,
-  }));
+  const liveDbTickets: KotCardData[] = tickets.map((t, idx) => {
+    let elapsedSeconds = 0;
+    const createdMs = new Date(t.createdAt).getTime();
+    if (t.status === "SERVED" && t.servedAt) {
+      elapsedSeconds = Math.max(0, Math.floor((new Date(t.servedAt).getTime() - createdMs) / 1000));
+    } else if (t.status === "CANCELLED" && t.updatedAt) {
+      elapsedSeconds = Math.max(0, Math.floor((new Date(t.updatedAt).getTime() - createdMs) / 1000));
+    } else {
+      elapsedSeconds = Math.max(0, Math.floor((now - createdMs) / 1000));
+    }
+
+    return {
+      id: t.id,
+      kotNo: t.ticketNumber || String(idx + 1),
+      orderType: (t.orderType as any) || "PICK_UP",
+      orderTypeDisplay:
+        t.orderType === "DINE_IN"
+          ? "Dine In"
+          : t.orderType === "DELIVERY"
+          ? "Delivery"
+          : "Pick Up",
+      orderTag: t.tableNumber
+        ? (/^\d+$/.test(t.tableNumber) ? `b${t.tableNumber}` : t.tableNumber)
+        : undefined,
+      initialElapsedSeconds: elapsedSeconds,
+      biller: t.stationName ? `${t.stationName} Station` : "Kitchen Station",
+      items: t.kotItems.map((it) => ({
+        id: it.id,
+        name: it.menuItem?.name || (it as any).name || "Item",
+        quantity: it.quantity,
+        notes: it.notes,
+        seatNumber: it.seatNumber ?? (it as any).seat_number ?? null,
+      })),
+      status: t.status,
+      createdAt: t.createdAt,
+      servedAt: t.servedAt,
+      updatedAt: t.updatedAt,
+    };
+  });
 
   const mappedTickets: KotCardData[] = liveDbTickets;
 

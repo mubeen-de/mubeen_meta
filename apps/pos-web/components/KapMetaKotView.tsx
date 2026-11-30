@@ -21,6 +21,8 @@ export interface KotCardData {
   items: KotItemLine[];
   status: "QUEUED" | "PREPARING" | "READY" | "SERVED" | "CANCELLED";
   createdAt?: string;
+  servedAt?: string | null;
+  updatedAt?: string | null;
 }
 
 export interface KapMetaKotViewProps {
@@ -174,7 +176,9 @@ export default function KapMetaKotView({
     setElapsedMap((prev) => {
       const next = { ...prev };
       initialTickets.forEach((t) => {
-        if (next[t.id] === undefined) {
+        if (t.status === "SERVED" || t.status === "CANCELLED") {
+          next[t.id] = t.initialElapsedSeconds;
+        } else if (next[t.id] === undefined) {
           next[t.id] = t.initialElapsedSeconds;
         }
       });
@@ -182,19 +186,21 @@ export default function KapMetaKotView({
     });
   }, [initialTickets]);
 
-  // Live Timer: tick every second
+  // Live Timer: tick every second ONLY for active tickets (stops when SERVED or CANCELLED)
   useEffect(() => {
     const timer = setInterval(() => {
       setElapsedMap((prev) => {
         const next = { ...prev };
-        Object.keys(next).forEach((id) => {
-          next[id] = (next[id] || 0) + 1;
+        tickets.forEach((t) => {
+          if (t.status !== "SERVED" && t.status !== "CANCELLED") {
+            next[t.id] = (next[t.id] ?? t.initialElapsedSeconds ?? 0) + 1;
+          }
         });
         return next;
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [tickets]);
 
   // Format seconds to MM : SS (or HHH:MM)
   const formatTimer = (totalSeconds: number) => {
@@ -742,10 +748,25 @@ export default function KapMetaKotView({
 
                         <div
                           className={`kds-timer-badge ${
-                            isExceeded ? "timer-exceeded" : isWarning ? "timer-warning" : "timer-normal"
+                            isCancelled
+                              ? "timer-cancelled"
+                              : isServed
+                              ? "timer-served"
+                              : isExceeded
+                              ? "timer-exceeded"
+                              : isWarning
+                              ? "timer-warning"
+                              : "timer-normal"
                           }`}
+                          title={
+                            isServed
+                              ? `Served (Timer Stopped at ${formattedTime})`
+                              : isCancelled
+                              ? `Cancelled (Timer Stopped at ${formattedTime})`
+                              : `Elapsed: ${formattedTime}`
+                          }
                         >
-                          <span className="timer-icon">⏱</span>
+                          <span className="timer-icon">{isServed ? "✓" : isCancelled ? "🛑" : "⏱"}</span>
                           <span className="timer-val">{formattedTime}</span>
                         </div>
                       </div>
@@ -948,7 +969,7 @@ export default function KapMetaKotView({
 
                     <div className="kot-timer-block">
                       <span className="kot-time-value">{formattedTime}</span>
-                      <span className="kot-mm-ss-sublabel">MM : SS</span>
+                      <span className="kot-mm-ss-sublabel">{card.status === "SERVED" ? "SERVED" : card.status === "CANCELLED" ? "CANCELLED" : "MM : SS"}</span>
                     </div>
                   </div>
 
@@ -1524,6 +1545,18 @@ export default function KapMetaKotView({
         .kds-timer-badge.timer-normal {
           background: #ecfdf5;
           color: #059669;
+        }
+
+        .kds-timer-badge.timer-served {
+          background: #f1f5f9;
+          color: #047857;
+          border: 1px solid #a7f3d0;
+        }
+
+        .kds-timer-badge.timer-cancelled {
+          background: #fef2f2;
+          color: #b91c1c;
+          border: 1px solid #fecaca;
         }
 
         .kds-timer-badge.timer-warning {
