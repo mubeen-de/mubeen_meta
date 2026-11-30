@@ -577,6 +577,62 @@ router.post("/kot/:kotTicketId/recall", requireAuth, requirePermission("kot.stat
   }
 });
 
+router.post("/kot/:kotTicketId/print", requireAuth, requirePermission("kot.read", "kitchen.kds.view"), async (req: AuthedRequest, res) => {
+  try {
+    const { kotTicketId } = req.params;
+    const ticket = await prisma.kOTTicket.findUnique({
+      where: { id: kotTicketId },
+      include: {
+        station: true,
+        kotItems: { include: { menuItem: { select: { name: true } } } },
+        order: { select: { orderNumber: true, orderType: true, diningTable: { select: { tableNumber: true } } } },
+      },
+    });
+
+    if (!ticket) {
+      res.status(404).json({ error: "kot ticket not found" });
+      return;
+    }
+
+    let networkPrinted = false;
+    if (ticket.station?.printerIp) {
+      try {
+        const { printKotTicket } = await import("@kapmeta/kitchen/src/printer-service");
+        const lines = ticket.kotItems.map((ki) => ({
+          menuItemId: ki.menuItem?.name || ki.menuItemId,
+          quantity: ki.quantity,
+          notes: ki.notes || undefined,
+          course: ki.course || undefined,
+          orderItemId: ki.orderItemId || undefined,
+        }));
+        printKotTicket(ticket.station.printerIp, ticket.ticketNumber, lines as any).catch((e) => {
+          console.error(`[kitchen] Failed to print KOT ticket ${ticket.ticketNumber} to ${ticket.station?.printerIp}:`, e);
+        });
+        networkPrinted = true;
+      } catch (err) {
+        console.error("[kitchen] Printer service import failed:", err);
+      }
+    }
+
+    // Record print timestamp
+    await prisma.kOTTicket.update({
+      where: { id: kotTicketId },
+      data: { billPrintedAt: new Date() },
+    }).catch(() => {});
+
+    res.status(200).json({
+      ok: true,
+      ticketNumber: ticket.ticketNumber,
+      networkPrinted,
+      printerIp: ticket.station?.printerIp || null,
+      printedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error("Error printing KOT ticket:", err);
+    res.status(500).json({ error: "internal error" });
+  }
+});
+
 // Avg prep time (QUEUED -> READY) per station over a selectable window, for
 // the manager-facing kitchen throughput view. ?range=24h|7d|30d (default 24h).
 const RANGE_MS: Record<string, number> = {

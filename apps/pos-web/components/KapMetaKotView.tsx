@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
+import { authedFetch } from "../lib/auth";
 
 export interface KotItemLine {
   id: string;
@@ -281,6 +282,117 @@ export default function KapMetaKotView({
     } else {
       alert(`No active KOT found matching "${query}".`);
     }
+  };
+
+  const handlePrintKot = (card: KotCardData) => {
+    authedFetch(`/kitchen/kot/${card.id}/print`, { method: "POST" }).catch(() => {});
+
+    const printWindow = window.open("", "_blank", "width=380,height=550");
+    if (!printWindow) {
+      alert("Please allow popups to print KOT slips.");
+      return;
+    }
+
+    const itemsHtml = card.items
+      .map(
+        (it) => `
+        <tr>
+          <td style="width: 32px; font-size: 14px; font-weight: 900; vertical-align: top; padding: 4px 0;">${it.quantity}x</td>
+          <td style="font-size: 13px; font-weight: 700; vertical-align: top; padding: 4px 0;">
+            ${it.name}
+            ${it.seatNumber ? `<span style="font-size: 10px; color: #475569; font-weight: 600;"> [Seat #${it.seatNumber}]</span>` : ""}
+            ${it.notes ? `<div style="font-size: 11px; font-weight: 600; color: #dc2626; margin-top: 2px;">↳ ${it.notes}</div>` : ""}
+          </td>
+        </tr>`
+      )
+      .join("");
+
+    const totalQty = card.items.reduce((sum, it) => sum + (it.quantity || 1), 0);
+    const orderTimeStr = card.createdAt
+      ? new Date(card.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true })
+      : new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true });
+    const orderDateStr = card.createdAt
+      ? new Date(card.createdAt).toLocaleDateString()
+      : new Date().toLocaleDateString();
+
+    const slipHtml = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <title>KOT #${card.kotNo}</title>
+        <style>
+          @page { size: 80mm auto; margin: 0; }
+          body {
+            width: 76mm;
+            margin: 2mm auto;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 13px;
+            line-height: 1.35;
+            color: #000;
+            background: #fff;
+          }
+          .center { text-align: center; }
+          .divider { border-top: 1px dashed #000; margin: 6px 0; }
+          .header-title { font-size: 16px; font-weight: 900; }
+          .kot-title { font-size: 14px; font-weight: 900; margin: 3px 0; }
+          .meta-row { display: flex; justify-content: space-between; font-size: 12px; margin: 2px 0; }
+          .item-table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+          .item-table th { border-bottom: 1px dashed #000; padding: 4px 0; font-size: 12px; text-align: left; }
+          .footer-summary { display: flex; justify-content: space-between; font-size: 12px; font-weight: bold; margin-top: 6px; }
+        </style>
+      </head>
+      <body>
+        <div class="center">
+          <div class="header-title">HOTEL KAPILA</div>
+          <div class="kot-title">*** KITCHEN ORDER TICKET ***</div>
+        </div>
+        <div class="divider"></div>
+        <div class="meta-row">
+          <span>KOT #: <strong>${card.kotNo}</strong></span>
+          <span><strong>${card.orderTypeDisplay || card.orderType || "DINE IN"}</strong></span>
+        </div>
+        <div class="meta-row">
+          <span>Table/Tag: <strong>${card.orderTag || "Walk-In"}</strong></span>
+          <span>Station: <strong>${card.biller || "Kitchen"}</strong></span>
+        </div>
+        <div class="meta-row">
+          <span>Time: ${orderTimeStr}</span>
+          <span>Date: ${orderDateStr}</span>
+        </div>
+        <div class="divider"></div>
+        <table class="item-table">
+          <thead>
+            <tr>
+              <th style="width: 32px;">QTY</th>
+              <th>ITEM DESCRIPTION</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${itemsHtml}
+          </tbody>
+        </table>
+        <div class="divider"></div>
+        <div class="footer-summary">
+          <span>TOTAL ITEMS:</span>
+          <span>${totalQty}</span>
+        </div>
+        <div class="center" style="margin-top: 8px; font-size: 10px; color: #555;">
+          Kitchen Work Order • KapMeta POS
+        </div>
+        <script>
+          window.onload = function() {
+            window.print();
+            setTimeout(function() { window.close(); }, 800);
+          };
+        </script>
+      </body>
+      </html>
+    `;
+
+    printWindow.document.open();
+    printWindow.document.write(slipHtml);
+    printWindow.document.close();
   };
 
   // Filtered tickets
@@ -746,28 +858,41 @@ export default function KapMetaKotView({
                           <span className="kds-kot-num">#{card.kotNo}</span>
                         </div>
 
-                        <div
-                          className={`kds-timer-badge ${
-                            isCancelled
-                              ? "timer-cancelled"
-                              : isServed
-                              ? "timer-served"
-                              : isExceeded
-                              ? "timer-exceeded"
-                              : isWarning
-                              ? "timer-warning"
-                              : "timer-normal"
-                          }`}
-                          title={
-                            isServed
-                              ? `Served (Timer Stopped at ${formattedTime})`
-                              : isCancelled
-                              ? `Cancelled (Timer Stopped at ${formattedTime})`
-                              : `Elapsed: ${formattedTime}`
-                          }
-                        >
-                          <span className="timer-icon">{isServed ? "✓" : isCancelled ? "🛑" : "⏱"}</span>
-                          <span className="timer-val">{formattedTime}</span>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          <button
+                            type="button"
+                            className="btn-kds-print-icon"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handlePrintKot(card);
+                            }}
+                            title={`Print KOT #${card.kotNo}`}
+                          >
+                            🖨️
+                          </button>
+                          <div
+                            className={`kds-timer-badge ${
+                              isCancelled
+                                ? "timer-cancelled"
+                                : isServed
+                                ? "timer-served"
+                                : isExceeded
+                                ? "timer-exceeded"
+                                : isWarning
+                                ? "timer-warning"
+                                : "timer-normal"
+                            }`}
+                            title={
+                              isServed
+                                ? `Served (Timer Stopped at ${formattedTime})`
+                                : isCancelled
+                                ? `Cancelled (Timer Stopped at ${formattedTime})`
+                                : `Elapsed: ${formattedTime}`
+                            }
+                          >
+                            <span className="timer-icon">{isServed ? "✓" : isCancelled ? "🛑" : "⏱"}</span>
+                            <span className="timer-val">{formattedTime}</span>
+                          </div>
                         </div>
                       </div>
 
@@ -967,9 +1092,23 @@ export default function KapMetaKotView({
                       <span className="kot-no-sublabel">KOT No.</span>
                     </div>
 
-                    <div className="kot-timer-block">
-                      <span className="kot-time-value">{formattedTime}</span>
-                      <span className="kot-mm-ss-sublabel">{card.status === "SERVED" ? "SERVED" : card.status === "CANCELLED" ? "CANCELLED" : "MM : SS"}</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                      <button
+                        type="button"
+                        className="btn-kds-print-icon"
+                        style={{ padding: "4px 8px", fontSize: "0.95rem" }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handlePrintKot(card);
+                        }}
+                        title={`Print KOT #${card.kotNo}`}
+                      >
+                        🖨️
+                      </button>
+                      <div className="kot-timer-block">
+                        <span className="kot-time-value">{formattedTime}</span>
+                        <span className="kot-mm-ss-sublabel">{card.status === "SERVED" ? "SERVED" : card.status === "CANCELLED" ? "CANCELLED" : "MM : SS"}</span>
+                      </div>
                     </div>
                   </div>
 
@@ -1527,6 +1666,32 @@ export default function KapMetaKotView({
         .kds-order-time-val {
           color: #2563eb;
           font-weight: 800;
+        }
+
+        .btn-kds-print-icon {
+          background: #f8fafc;
+          border: 1px solid #cbd5e1;
+          border-radius: 4px;
+          padding: 2px 6px;
+          font-size: 0.8125rem;
+          line-height: 1;
+          cursor: pointer;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          color: #334155;
+          transition: all 0.15s ease;
+          flex-shrink: 0;
+        }
+
+        .btn-kds-print-icon:hover {
+          background: #e2e8f0;
+          border-color: #94a3b8;
+          transform: translateY(-1px);
+        }
+
+        .btn-kds-print-icon:active {
+          transform: translateY(0);
         }
 
         .kds-timer-badge {

@@ -921,6 +921,115 @@ export default function PosBillingView({
     }
   };
 
+  const handlePrintKotSlip = (kot: (typeof tableKots)[0]) => {
+    authedFetch(`/kitchen/kot/${kot.id}/print`, { method: "POST" }).catch(() => {});
+
+    const printWindow = window.open("", "_blank", "width=380,height=550");
+    if (!printWindow) {
+      alert("Please allow popups to print KOT slips.");
+      return;
+    }
+
+    const itemsHtml = (kot.items || [])
+      .map(
+        (it) => `
+        <tr>
+          <td style="width: 32px; font-size: 14px; font-weight: 900; vertical-align: top; padding: 4px 0;">${it.quantity}x</td>
+          <td style="font-size: 13px; font-weight: 700; vertical-align: top; padding: 4px 0;">
+            ${it.name}
+          </td>
+        </tr>`
+      )
+      .join("");
+
+    const totalQty = (kot.items || []).reduce((sum, it) => sum + (it.quantity || 1), 0);
+    const orderTimeStr = kot.createdAt
+      ? new Date(kot.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true })
+      : new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true });
+    const orderDateStr = kot.createdAt
+      ? new Date(kot.createdAt).toLocaleDateString()
+      : new Date().toLocaleDateString();
+
+    const slipHtml = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <title>KOT #${kot.ticketNumber}</title>
+        <style>
+          @page { size: 80mm auto; margin: 0; }
+          body {
+            width: 76mm;
+            margin: 2mm auto;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 13px;
+            line-height: 1.35;
+            color: #000;
+            background: #fff;
+          }
+          .center { text-align: center; }
+          .divider { border-top: 1px dashed #000; margin: 6px 0; }
+          .header-title { font-size: 16px; font-weight: 900; }
+          .kot-title { font-size: 14px; font-weight: 900; margin: 3px 0; }
+          .meta-row { display: flex; justify-content: space-between; font-size: 12px; margin: 2px 0; }
+          .item-table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+          .item-table th { border-bottom: 1px dashed #000; padding: 4px 0; font-size: 12px; text-align: left; }
+          .footer-summary { display: flex; justify-content: space-between; font-size: 12px; font-weight: bold; margin-top: 6px; }
+        </style>
+      </head>
+      <body>
+        <div class="center">
+          <div class="header-title">HOTEL KAPILA</div>
+          <div class="kot-title">*** KITCHEN ORDER TICKET ***</div>
+        </div>
+        <div class="divider"></div>
+        <div class="meta-row">
+          <span>KOT #: <strong>${kot.ticketNumber}</strong></span>
+          <span><strong>${orderMode || "DINE IN"}</strong></span>
+        </div>
+        <div class="meta-row">
+          <span>Table/Tag: <strong>${tableNumber ? `Table ${tableNumber}` : "Direct"}</strong></span>
+          <span>Captain: <strong>${waiterName || "Staff"}</strong></span>
+        </div>
+        <div class="meta-row">
+          <span>Time: ${orderTimeStr}</span>
+          <span>Date: ${orderDateStr}</span>
+        </div>
+        <div class="divider"></div>
+        <table class="item-table">
+          <thead>
+            <tr>
+              <th style="width: 32px;">QTY</th>
+              <th>ITEM DESCRIPTION</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${itemsHtml}
+          </tbody>
+        </table>
+        <div class="divider"></div>
+        <div class="footer-summary">
+          <span>TOTAL ITEMS:</span>
+          <span>${totalQty}</span>
+        </div>
+        <div class="center" style="margin-top: 8px; font-size: 10px; color: #555;">
+          Kitchen Work Order • KapMeta POS
+        </div>
+        <script>
+          window.onload = function() {
+            window.print();
+            setTimeout(function() { window.close(); }, 800);
+          };
+        </script>
+      </body>
+      </html>
+    `;
+
+    printWindow.document.open();
+    printWindow.document.write(slipHtml);
+    printWindow.document.close();
+  };
+
   const handleVacateTable = async () => {
     if (!initialTableId) return;
     try {
@@ -1968,6 +2077,24 @@ export default function PosBillingView({
                             <span style={{ color: "var(--text-muted, #64748b)", marginLeft: "6px" }}>{new Date(kot.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
                           </div>
                           <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                            <button
+                              type="button"
+                              style={{
+                                background: "#f1f5f9",
+                                color: "#334155",
+                                border: "1px solid #cbd5e1",
+                                borderRadius: "4px",
+                                padding: "2px 6px",
+                                fontSize: "11px",
+                                cursor: "pointer",
+                                display: "inline-flex",
+                                alignItems: "center",
+                              }}
+                              onClick={() => handlePrintKotSlip(kot)}
+                              title={`Print KOT #${kot.ticketNumber} slip`}
+                            >
+                              🖨️
+                            </button>
                             {kot.status === "SERVED" && (
                               <span style={{ background: "#ecfdf5", color: "#059669", border: "1px solid #a7f3d0", padding: "1px 6px", borderRadius: "4px", fontWeight: 700, fontSize: "10px" }}>
                                 ✅ SERVED
