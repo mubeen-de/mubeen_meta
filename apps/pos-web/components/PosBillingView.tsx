@@ -305,12 +305,12 @@ export default function PosBillingView({
   // Payment is only blocked for non-cashier roles (waitstaff).
   const isPaymentBlocked = Boolean(hasUnservedKots && !isCashier);
 
-  // Item cancellation modal state (Cashier Only + Mandatory Reason)
-  const [cancelTargetItem, setCancelTargetItem] = useState<RunningOrderItem | null>(null);
-  const [cancelReasonPreset, setCancelReasonPreset] = useState("Food Quality / Taste Complaint");
+  // Multi-item cancellation modal state (Cashier Only + Mandatory Reason)
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelSelections, setCancelSelections] = useState<Record<string, { selected: boolean; quantity: number }>>({});
+  const [cancelReasonPreset, setCancelReasonPreset] = useState("Wrong Item Punched");
   const [cancelCustomReason, setCancelCustomReason] = useState("");
-  const [cancelQuantity, setCancelQuantity] = useState(1);
-  const [cancellingItem, setCancellingItem] = useState(false);
+  const [cancellingItems, setCancellingItems] = useState(false);
 
   // Item move modal state (Cashier Only + Mandatory Reason)
   const [moveTargetItem, setMoveTargetItem] = useState<RunningOrderItem | null>(null);
@@ -320,57 +320,87 @@ export default function PosBillingView({
   const [allFloorTables, setAllFloorTables] = useState<any[]>([]);
   const [movingItem, setMovingItem] = useState(false);
 
-  const handleInitiateCancelItem = (rItem: RunningOrderItem) => {
+  const handleOpenCancelModal = (preselectedItemId?: string) => {
     if (!isCashier && currentUser) {
       alert("⚠️ Cashier Authorization Required: Only Cashiers or Managers can cancel or void running items.");
       return;
     }
-    setCancelTargetItem(rItem);
-    setCancelQuantity(1);
-    setCancelReasonPreset("Food Quality / Taste Complaint");
+    if (runningItems.length === 0) {
+      alert("No dispatched items available to cancel.");
+      return;
+    }
+
+    const initialMap: Record<string, { selected: boolean; quantity: number }> = {};
+    runningItems.forEach((it) => {
+      const isSelected = preselectedItemId ? it.id === preselectedItemId : (runningItems.length === 1);
+      initialMap[it.id] = {
+        selected: isSelected,
+        quantity: it.quantity,
+      };
+    });
+
+    setCancelSelections(initialMap);
+    setCancelReasonPreset("Wrong Item Punched");
     setCancelCustomReason("");
+    setShowCancelModal(true);
   };
 
-  const handleConfirmCancelItem = async () => {
-    if (!cancelTargetItem || !activeOrder?.id) return;
+  const handleInitiateCancelItem = (rItem: RunningOrderItem) => {
+    handleOpenCancelModal(rItem.id);
+  };
+
+  const handleConfirmCancelItems = async () => {
+    if (!activeOrder?.id) return;
+
+    const itemsToCancel = runningItems.filter(
+      (it) => cancelSelections[it.id]?.selected && (cancelSelections[it.id]?.quantity || 0) > 0
+    );
+
+    if (itemsToCancel.length === 0) {
+      alert("Please select at least one item to cancel.");
+      return;
+    }
+
     const finalReason = cancelReasonPreset === "Other" ? cancelCustomReason.trim() : cancelReasonPreset;
     if (!finalReason) {
-      alert("Please enter a reason for cancelling this item (Cashier Requirement).");
+      alert("Please enter a reason for cancellation (Cashier Requirement).");
       return;
     }
     if (cancelReasonPreset === "Other" && !cancelCustomReason.trim()) {
       alert("Please specify the detailed cancellation reason in the notes field.");
       return;
     }
-    const qtyToCancel = Math.min(cancelTargetItem.quantity, Math.max(1, cancelQuantity));
-    setCancellingItem(true);
+
+    setCancellingItems(true);
     try {
-      const res = await authedFetch(`/orders/${activeOrder.id}/items/${cancelTargetItem.id}/void`, {
-        method: "POST",
-        body: JSON.stringify({
-          quantity: qtyToCancel,
-          reasonCode: cancelReasonPreset === "Other" ? "OTHER" : "CUSTOMER_VOID",
-          reason: finalReason,
-          notes: cancelCustomReason.trim() || undefined,
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || err.message || "Failed to cancel item");
+      let cancelledCount = 0;
+      for (const item of itemsToCancel) {
+        const qtyToCancel = Math.min(item.quantity, Math.max(1, cancelSelections[item.id].quantity));
+        const res = await authedFetch(`/orders/${activeOrder.id}/items/${item.id}/void`, {
+          method: "POST",
+          body: JSON.stringify({
+            quantity: qtyToCancel,
+            reasonCode: cancelReasonPreset === "Other" ? "OTHER" : "CUSTOMER_VOID",
+            reason: finalReason,
+            notes: cancelCustomReason.trim() || undefined,
+          }),
+        });
+        if (res.ok) {
+          cancelledCount++;
+        } else {
+          const err = await res.json().catch(() => ({}));
+          console.error(`Failed to cancel item ${item.menuItemName}:`, err);
+        }
       }
-      setCancelTargetItem(null);
+
+      setShowCancelModal(false);
       await loadActiveTableOrder();
       await loadMenu();
-      const remaining = cancelTargetItem.quantity - qtyToCancel;
-      if (remaining > 0) {
-        alert(`✓ Cancelled ${qtyToCancel} of "${cancelTargetItem.menuItemName}". Remaining on bill: ${remaining} qty. KOT updated.`);
-      } else {
-        alert(`✓ Item "${cancelTargetItem.menuItemName}" (all ${qtyToCancel} qty) cancelled. KOT updated.`);
-      }
+      alert(`✓ Successfully cancelled ${cancelledCount} item(s). KOT and bill updated.`);
     } catch (err: any) {
-      alert(err.message || "Failed to cancel item");
+      alert(err.message || "Failed to cancel selected items");
     } finally {
-      setCancellingItem(false);
+      setCancellingItems(false);
     }
   };
 
@@ -1996,9 +2026,36 @@ export default function PosBillingView({
 
                 {runningItems.length > 0 && (
                   <div className="running-section-group">
-                    <div className="running-section-header">
-                      <span>{tableKots.length > 0 ? "📋 ALL ORDERED ITEMS (Total Sent)" : "🍳 ORDERED ITEMS (Dispatched)"}</span>
-                      <span>₹{(runningSubtotalMinor / 100).toFixed(2)}</span>
+                    <div className="running-section-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span style={{ fontWeight: 700 }}>
+                        {tableKots.length > 0 ? "📋 ALL ORDERED ITEMS (Total Sent)" : "🍳 ORDERED ITEMS (Dispatched)"}
+                      </span>
+                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                        <span style={{ fontWeight: 700, color: "var(--text-primary, #0f172a)" }}>
+                          ₹{(runningSubtotalMinor / 100).toFixed(2)}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-cancel-items-header"
+                          onClick={() => handleOpenCancelModal()}
+                          style={{
+                            background: "#fee2e2",
+                            color: "#dc2626",
+                            border: "1px solid #fca5a5",
+                            borderRadius: "5px",
+                            padding: "3px 8px",
+                            fontSize: "11px",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "3px",
+                          }}
+                          title="Cancel or void items from this order"
+                        >
+                          ✕ Cancel Items
+                        </button>
+                      </div>
                     </div>
                     {runningItems.map((rItem) => (
                       <div key={rItem.id} className="cart-row running-row">
@@ -2023,14 +2080,6 @@ export default function PosBillingView({
                             title="Move Item to another Table (Cashier Only)"
                           >
                             ⇄ Move
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-item-action void"
-                            onClick={() => handleInitiateCancelItem(rItem)}
-                            title="Cancel / Void Item (Cashier Only)"
-                          >
-                            ✕ Cancel
                           </button>
                         </div>
                       </div>
@@ -2750,130 +2799,214 @@ export default function PosBillingView({
         onConfirmAdvance={(details) => setAdvanceOrderDetails(details)}
       />
 
-      {/* Cashier Cancel / Void Item Modal with Mandatory Reason */}
-      {cancelTargetItem && (
-        <div className="modal-backdrop" onClick={() => !cancellingItem && setCancelTargetItem(null)}>
+      {/* Cashier Multi-Item Cancel / Void Modal */}
+      {showCancelModal && (
+        <div className="modal-backdrop" onClick={() => !cancellingItems && setShowCancelModal(false)}>
           <div
             className="modal-dialog"
             onClick={(e) => e.stopPropagation()}
             style={{
-              width: "92%",
-              maxWidth: "440px",
+              width: "94%",
+              maxWidth: "560px",
               padding: "22px",
               background: "#ffffff",
               color: "#0f172a",
               borderRadius: "14px",
               border: "1px solid #e2e8f0",
-              boxShadow: "0 20px 50px rgba(15, 23, 42, 0.35)",
+              boxShadow: "0 25px 60px rgba(15, 23, 42, 0.35)",
+              maxHeight: "90vh",
+              display: "flex",
+              flexDirection: "column",
             }}
           >
+            {/* Modal Header */}
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #e2e8f0", paddingBottom: "12px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span style={{ fontSize: "1.15rem", fontWeight: 800, color: "#dc2626" }}>✕</span>
-                <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800, color: "#0f172a" }}>Cancel Dispatched Item</h3>
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <span style={{ fontSize: "1.2rem", fontWeight: 800, color: "#dc2626" }}>✕</span>
+                  <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800, color: "#0f172a" }}>Cancel / Void Items</h3>
+                </div>
+                <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "3px" }}>
+                  Table: <strong style={{ color: "#0f172a" }}>{tableNumber}</strong> {activeOrder?.orderNumber ? `• Order #${activeOrder.orderNumber}` : ""} • Select items & quantities to cancel
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => setCancelTargetItem(null)}
-                disabled={cancellingItem}
-                style={{ background: "#f1f5f9", border: "1px solid #e2e8f0", borderRadius: "6px", width: "28px", height: "28px", color: "#475569", cursor: "pointer", fontSize: "0.95rem", fontWeight: 700 }}
+                onClick={() => setShowCancelModal(false)}
+                disabled={cancellingItems}
+                style={{ background: "#f1f5f9", border: "1px solid #e2e8f0", borderRadius: "6px", width: "30px", height: "30px", color: "#475569", cursor: "pointer", fontSize: "1rem", fontWeight: 700 }}
               >
                 ✕
               </button>
             </div>
 
-            <div style={{ marginTop: "14px", padding: "12px", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "8px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span style={{ fontWeight: 800, fontSize: "0.95rem", color: "#991b1b" }}>
-                  {cancelTargetItem.menuItemName}
+            {/* Scrollable Item List */}
+            <div style={{ flex: 1, overflowY: "auto", margin: "14px 0", paddingRight: "4px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", padding: "0 4px" }}>
+                <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "#475569" }}>
+                  DISPATCHED ITEMS ({runningItems.length})
                 </span>
-                <span style={{ fontSize: "0.78rem", fontWeight: 700, background: "#fee2e2", color: "#991b1b", padding: "2px 8px", borderRadius: "4px" }}>
-                  Ordered: {cancelTargetItem.quantity}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allSelected = runningItems.every((it) => cancelSelections[it.id]?.selected);
+                    const next: Record<string, { selected: boolean; quantity: number }> = {};
+                    runningItems.forEach((it) => {
+                      next[it.id] = {
+                        selected: !allSelected,
+                        quantity: cancelSelections[it.id]?.quantity || it.quantity,
+                      };
+                    });
+                    setCancelSelections(next);
+                  }}
+                  style={{ background: "none", border: "none", color: "#2563eb", fontSize: "0.75rem", fontWeight: 700, cursor: "pointer", padding: "2px 6px" }}
+                >
+                  {runningItems.every((it) => cancelSelections[it.id]?.selected) ? "Deselect All" : "Select All"}
+                </button>
               </div>
-              {(() => {
-                const uPrice = cancelTargetItem.unitPriceMinor || (cancelTargetItem.quantity > 0 ? Math.round(cancelTargetItem.subtotalMinor / cancelTargetItem.quantity) : 0);
-                const qVoid = Math.min(cancelTargetItem.quantity, Math.max(1, cancelQuantity));
-                const vMinor = qVoid * uPrice;
-                const remQty = cancelTargetItem.quantity - qVoid;
-                const remMinor = remQty * uPrice;
-                return (
-                  <>
-                    <div style={{ fontSize: "0.82rem", color: "#475569", marginTop: "4px", fontWeight: 600 }}>
-                      Void amount: <strong style={{ color: "#dc2626" }}>₹{(vMinor / 100).toFixed(2)}</strong> ({qVoid} portion{qVoid > 1 ? "s" : ""}) • Table: {tableNumber}
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                {runningItems.map((item) => {
+                  const sel = cancelSelections[item.id] || { selected: false, quantity: 1 };
+                  const uPrice = item.unitPriceMinor || (item.quantity > 0 ? Math.round(item.subtotalMinor / item.quantity) : 0);
+                  const isChecked = sel.selected;
+                  const cancelQty = Math.min(item.quantity, Math.max(1, sel.quantity || 1));
+                  const cancelAmountMinor = cancelQty * uPrice;
+
+                  return (
+                    <div
+                      key={item.id}
+                      style={{
+                        padding: "10px 12px",
+                        borderRadius: "10px",
+                        border: isChecked ? "1.5px solid #ef4444" : "1px solid #e2e8f0",
+                        background: isChecked ? "#fff5f5" : "#f8fafc",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "12px",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      {/* Left: Checkbox + Item info */}
+                      <label style={{ display: "flex", alignItems: "center", gap: "10px", cursor: "pointer", flex: 1 }}>
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) => {
+                            setCancelSelections((prev) => ({
+                              ...prev,
+                              [item.id]: {
+                                selected: e.target.checked,
+                                quantity: prev[item.id]?.quantity || item.quantity,
+                              },
+                            }));
+                          }}
+                          style={{ width: "18px", height: "18px", accentColor: "#dc2626", cursor: "pointer" }}
+                        />
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: "0.9rem", color: isChecked ? "#991b1b" : "#0f172a" }}>
+                            {item.menuItemName}
+                          </div>
+                          <div style={{ fontSize: "0.75rem", color: "#64748b", marginTop: "2px" }}>
+                            Ordered: <strong style={{ color: "#334155" }}>{item.quantity}</strong> • Rate: ₹{(uPrice / 100).toFixed(2)}
+                            {isChecked && (
+                              <span style={{ marginLeft: "8px", color: "#dc2626", fontWeight: 700 }}>
+                                Void Value: ₹{(cancelAmountMinor / 100).toFixed(2)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </label>
+
+                      {/* Right: Quantity Stepper (only active if checked) */}
+                      {isChecked ? (
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          <button
+                            type="button"
+                            disabled={cancelQty <= 1 || cancellingItems}
+                            onClick={() => {
+                              setCancelSelections((prev) => ({
+                                ...prev,
+                                [item.id]: { selected: true, quantity: Math.max(1, cancelQty - 1) },
+                              }));
+                            }}
+                            style={{
+                              width: "28px",
+                              height: "28px",
+                              borderRadius: "6px",
+                              border: "1px solid #cbd5e1",
+                              background: "#ffffff",
+                              fontSize: "1rem",
+                              fontWeight: 800,
+                              cursor: cancelQty <= 1 ? "not-allowed" : "pointer",
+                              color: "#334155",
+                            }}
+                          >
+                            −
+                          </button>
+                          <span style={{ minWidth: "24px", textAlign: "center", fontWeight: 800, fontSize: "0.9rem", color: "#dc2626" }}>
+                            {cancelQty}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={cancelQty >= item.quantity || cancellingItems}
+                            onClick={() => {
+                              setCancelSelections((prev) => ({
+                                ...prev,
+                                [item.id]: { selected: true, quantity: Math.min(item.quantity, cancelQty + 1) },
+                              }));
+                            }}
+                            style={{
+                              width: "28px",
+                              height: "28px",
+                              borderRadius: "6px",
+                              border: "1px solid #cbd5e1",
+                              background: "#ffffff",
+                              fontSize: "1rem",
+                              fontWeight: 800,
+                              cursor: cancelQty >= item.quantity ? "not-allowed" : "pointer",
+                              color: "#334155",
+                            }}
+                          >
+                            +
+                          </button>
+                          {item.quantity > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancelSelections((prev) => ({
+                                  ...prev,
+                                  [item.id]: { selected: true, quantity: item.quantity },
+                                }));
+                              }}
+                              style={{
+                                padding: "3px 7px",
+                                borderRadius: "4px",
+                                border: "1px solid #fca5a5",
+                                background: cancelQty === item.quantity ? "#fee2e2" : "#ffffff",
+                                color: "#b91c1c",
+                                fontSize: "10px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                              }}
+                            >
+                              All ({item.quantity})
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <span style={{ fontSize: "0.75rem", color: "#94a3b8", fontStyle: "italic" }}>Not selected</span>
+                      )}
                     </div>
-                    {remQty > 0 ? (
-                      <div style={{ fontSize: "0.8rem", color: "#15803d", marginTop: "4px", fontWeight: 700 }}>
-                        ✓ Keeping on bill: {remQty} portion{remQty > 1 ? "s" : ""} (₹{(remMinor / 100).toFixed(2)})
-                      </div>
-                    ) : (
-                      <div style={{ fontSize: "0.8rem", color: "#b91c1c", marginTop: "4px", fontWeight: 700 }}>
-                        ⚠️ Cancelling all {cancelTargetItem.quantity} portions of this item
-                      </div>
-                    )}
-                    <div style={{ fontSize: "0.72rem", color: "#1d4ed8", marginTop: "5px", fontWeight: 600 }}>
-                      🛡️ Cashier permission verified • {qVoid} portion stock restored • KOT will update
-                    </div>
-                  </>
-                );
-              })()}
+                  );
+                })}
+              </div>
             </div>
 
-            {/* Quantity Stepper when ordered quantity > 1 */}
-            {cancelTargetItem.quantity > 1 && (
-              <div style={{ marginTop: "14px" }}>
-                <label style={{ fontSize: "0.8125rem", fontWeight: 700, color: "#334155", display: "flex", justifyContent: "space-between", marginBottom: "6px" }}>
-                  <span>Quantity to Cancel <span style={{ color: "#dc2626" }}>*</span></span>
-                  <span style={{ color: "#64748b", fontWeight: 600 }}>Total: {cancelTargetItem.quantity}</span>
-                </label>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <button
-                    type="button"
-                    disabled={cancelQuantity <= 1 || cancellingItem}
-                    onClick={() => setCancelQuantity((q) => Math.max(1, q - 1))}
-                    style={{ width: "36px", height: "36px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#f8fafc", fontSize: "1.2rem", fontWeight: 800, cursor: cancelQuantity <= 1 ? "not-allowed" : "pointer" }}
-                  >
-                    −
-                  </button>
-                  <input
-                    type="number"
-                    min={1}
-                    max={cancelTargetItem.quantity}
-                    value={cancelQuantity}
-                    onChange={(e) => {
-                      const v = parseInt(e.target.value, 10);
-                      if (!isNaN(v)) setCancelQuantity(Math.min(cancelTargetItem.quantity, Math.max(1, v)));
-                    }}
-                    style={{ width: "65px", height: "36px", textAlign: "center", fontSize: "1rem", fontWeight: 800, borderRadius: "8px", border: "1px solid #cbd5e1", outline: "none" }}
-                  />
-                  <button
-                    type="button"
-                    disabled={cancelQuantity >= cancelTargetItem.quantity || cancellingItem}
-                    onClick={() => setCancelQuantity((q) => Math.min(cancelTargetItem.quantity, q + 1))}
-                    style={{ width: "36px", height: "36px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#f8fafc", fontSize: "1.2rem", fontWeight: 800, cursor: cancelQuantity >= cancelTargetItem.quantity ? "not-allowed" : "pointer" }}
-                  >
-                    +
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCancelQuantity(1)}
-                    style={{ padding: "6px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", background: cancelQuantity === 1 ? "#2563eb" : "#f1f5f9", color: cancelQuantity === 1 ? "#ffffff" : "#334155", fontSize: "0.75rem", fontWeight: 700, cursor: "pointer" }}
-                  >
-                    Cancel 1
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCancelQuantity(cancelTargetItem.quantity)}
-                    style={{ padding: "6px 10px", borderRadius: "6px", border: "1px solid #cbd5e1", background: cancelQuantity === cancelTargetItem.quantity ? "#dc2626" : "#f1f5f9", color: cancelQuantity === cancelTargetItem.quantity ? "#ffffff" : "#334155", fontSize: "0.75rem", fontWeight: 700, cursor: "pointer" }}
-                  >
-                    Cancel All ({cancelTargetItem.quantity})
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div style={{ marginTop: "14px" }}>
-              <label style={{ fontSize: "0.8125rem", fontWeight: 700, color: "#334155", display: "block", marginBottom: "6px" }}>
+            {/* Reason for Cancellation Section */}
+            <div style={{ borderTop: "1px solid #e2e8f0", paddingTop: "12px", marginTop: "4px" }}>
+              <label style={{ fontSize: "0.8125rem", fontWeight: 700, color: "#334155", display: "block", marginBottom: "5px" }}>
                 Reason for Cancellation <span style={{ color: "#dc2626" }}>*</span>
               </label>
               <select
@@ -2881,68 +3014,101 @@ export default function PosBillingView({
                 onChange={(e) => setCancelReasonPreset(e.target.value)}
                 style={{
                   width: "100%",
-                  padding: "10px 12px",
-                  borderRadius: "8px",
-                  background: "#f8fafc",
-                  color: "#0f172a",
-                  border: "1px solid #cbd5e1",
-                  fontSize: "0.875rem",
-                  fontWeight: 600,
-                  outline: "none",
-                }}
-              >
-                <option value="Food Quality / Taste Complaint" style={{ color: "#0f172a", background: "#ffffff" }}>Food Quality / Disliked Taste</option>
-                <option value="Wrong Item Punched" style={{ color: "#0f172a", background: "#ffffff" }}>Wrong Item Punched by Steward</option>
-                <option value="Kitchen Delay / Late Preparation" style={{ color: "#0f172a", background: "#ffffff" }}>Kitchen Delay / Late Preparation</option>
-                <option value="Customer Changed Mind" style={{ color: "#0f172a", background: "#ffffff" }}>Customer Changed Mind</option>
-                <option value="Burnt / Defective Food" style={{ color: "#0f172a", background: "#ffffff" }}>Burnt / Defective / Cold Food</option>
-                <option value="Guest Left Table" style={{ color: "#0f172a", background: "#ffffff" }}>Guest Left Table</option>
-                <option value="Other" style={{ color: "#0f172a", background: "#ffffff" }}>Other (Specify Notes Below)</option>
-              </select>
-            </div>
-
-            <div style={{ marginTop: "10px" }}>
-              <label style={{ fontSize: "0.78rem", fontWeight: 700, color: "#64748b", display: "block", marginBottom: "4px" }}>
-                Notes / Kitchen Feedback {cancelReasonPreset === "Other" ? <span style={{ color: "#dc2626" }}>*</span> : <span style={{ fontWeight: 400 }}>(Optional - e.g. customer ate 1, didn't like spice on 2nd)</span>}
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. Customer ate 1, disliked taste on 2nd; or delayed service"
-                value={cancelCustomReason}
-                onChange={(e) => setCancelCustomReason(e.target.value)}
-                style={{
-                  width: "100%",
                   padding: "9px 12px",
                   borderRadius: "8px",
                   background: "#f8fafc",
                   color: "#0f172a",
                   border: "1px solid #cbd5e1",
-                  fontSize: "0.84rem",
+                  fontSize: "0.85rem",
+                  fontWeight: 600,
                   outline: "none",
-                  boxSizing: "border-box",
                 }}
-                required={cancelReasonPreset === "Other"}
-              />
+              >
+                <option value="Wrong Item Punched">Wrong Item Punched by Steward</option>
+                <option value="Customer Changed Mind">Customer Changed Mind</option>
+                <option value="Food Quality / Taste Complaint">Food Quality / Disliked Taste</option>
+                <option value="Kitchen Delay / Late Preparation">Kitchen Delay / Late Preparation</option>
+                <option value="Burnt / Defective Food">Burnt / Defective / Cold Food</option>
+                <option value="Item Out of Stock">Item Out of Stock / Kitchen Shortage</option>
+                <option value="Guest Left Table">Guest Left Table</option>
+                <option value="Other">Other (Specify in notes below)</option>
+              </select>
+
+              <div style={{ marginTop: "8px" }}>
+                <input
+                  type="text"
+                  placeholder="Additional notes / kitchen feedback (optional)..."
+                  value={cancelCustomReason}
+                  onChange={(e) => setCancelCustomReason(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: "8px 12px",
+                    borderRadius: "8px",
+                    background: "#f8fafc",
+                    color: "#0f172a",
+                    border: "1px solid #cbd5e1",
+                    fontSize: "0.82rem",
+                    outline: "none",
+                    boxSizing: "border-box",
+                  }}
+                  required={cancelReasonPreset === "Other"}
+                />
+              </div>
             </div>
 
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "20px" }}>
-              <button
-                type="button"
-                onClick={() => setCancelTargetItem(null)}
-                disabled={cancellingItem}
-                style={{ padding: "9px 16px", borderRadius: "8px", background: "#f1f5f9", color: "#334155", border: "1px solid #cbd5e1", cursor: "pointer", fontWeight: 700, fontSize: "0.8125rem" }}
-              >
-                Keep Item
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmCancelItem}
-                disabled={cancellingItem}
-                style={{ padding: "9px 16px", borderRadius: "8px", background: "#dc2626", color: "#ffffff", border: "none", cursor: "pointer", fontWeight: 700, fontSize: "0.8125rem" }}
-              >
-                {cancellingItem ? "Cancelling..." : `Confirm Cancellation (${Math.min(cancelTargetItem.quantity, Math.max(1, cancelQuantity))})`}
-              </button>
-            </div>
+            {/* Bottom Actions & Summary */}
+            {(() => {
+              const selectedItems = runningItems.filter((it) => cancelSelections[it.id]?.selected);
+              const totalCancelQty = selectedItems.reduce((sum, it) => sum + (cancelSelections[it.id]?.quantity || 1), 0);
+              const totalCancelMinor = selectedItems.reduce((sum, it) => {
+                const uPrice = it.unitPriceMinor || (it.quantity > 0 ? Math.round(it.subtotalMinor / it.quantity) : 0);
+                return sum + (cancelSelections[it.id]?.quantity || 1) * uPrice;
+              }, 0);
+
+              return (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "16px", borderTop: "1px solid #e2e8f0", paddingTop: "12px" }}>
+                  <div>
+                    {selectedItems.length > 0 ? (
+                      <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "#b91c1c" }}>
+                        Selected: {selectedItems.length} item{selectedItems.length > 1 ? "s" : ""} ({totalCancelQty} qty) • ₹{(totalCancelMinor / 100).toFixed(2)}
+                      </span>
+                    ) : (
+                      <span style={{ fontSize: "0.78rem", color: "#64748b" }}>
+                        Select items to cancel from above
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <button
+                      type="button"
+                      onClick={() => setShowCancelModal(false)}
+                      disabled={cancellingItems}
+                      style={{ padding: "8px 14px", borderRadius: "8px", background: "#f1f5f9", color: "#334155", border: "1px solid #cbd5e1", cursor: "pointer", fontWeight: 700, fontSize: "0.8125rem" }}
+                    >
+                      Keep Items
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmCancelItems}
+                      disabled={cancellingItems || selectedItems.length === 0}
+                      style={{
+                        padding: "8px 16px",
+                        borderRadius: "8px",
+                        background: selectedItems.length === 0 ? "#fca5a5" : "#dc2626",
+                        color: "#ffffff",
+                        border: "none",
+                        cursor: selectedItems.length === 0 ? "not-allowed" : "pointer",
+                        fontWeight: 700,
+                        fontSize: "0.8125rem",
+                        boxShadow: selectedItems.length > 0 ? "0 2px 4px rgba(220, 38, 38, 0.3)" : "none",
+                      }}
+                    >
+                      {cancellingItems ? "Cancelling..." : `Confirm Cancellation (${totalCancelQty})`}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
