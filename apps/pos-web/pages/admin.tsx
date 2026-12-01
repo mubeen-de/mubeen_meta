@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { authedFetch, useAuthGuard } from "../lib/auth";
+import { authedFetch, useAuthGuard, fetchSystemNetworkInfo, type SystemNetworkInfo } from "../lib/auth";
 import { useKapmetaSocket } from "../lib/useKapmetaSocket";
 import Nav from "../components/Nav";
 import KapMetaHeader from "../components/KapMetaHeader";
@@ -459,6 +459,23 @@ export default function AdminDashboard() {
   const [timeRange, setTimeRange] = useState<TimeRange>("Month");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [networkInfo, setNetworkInfo] = useState<SystemNetworkInfo | null>(null);
+  const [selectedDeviceOrigin, setSelectedDeviceOrigin] = useState<string>("http://localhost:4444");
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setSelectedDeviceOrigin(window.location.origin);
+    }
+    fetchSystemNetworkInfo().then((info) => {
+      if (info) {
+        setNetworkInfo(info);
+        if (info.primaryIp && (typeof window === "undefined" || window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
+          setSelectedDeviceOrigin(`http://${info.primaryIp}:4444`);
+        }
+      }
+    });
+  }, []);
 
   const fetchDailyOperations = async () => {
     setDailyOpsLoading(true);
@@ -1384,6 +1401,89 @@ export default function AdminDashboard() {
                   </div>
                 </div>
 
+                {/* Multi-Device Wi-Fi & Wired LAN Access Bar */}
+                <div style={{
+                  background: "var(--bg-card)",
+                  border: "1px solid var(--border)",
+                  borderLeft: "4px solid #2563eb",
+                  borderRadius: "var(--radius-lg)",
+                  padding: "14px 18px",
+                  marginBottom: "20px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "10px",
+                }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+                    <div>
+                      <strong style={{ fontSize: "0.92rem", color: "var(--text-primary)" }}>
+                        🌐 Multi-Device Network Access (Wi-Fi + Wired LAN)
+                      </strong>
+                      <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)", marginTop: "2px" }}>
+                        Open any of these URLs on Captain Tablets (Wi-Fi) or Kitchen KDS TVs / Billing PCs (Wired LAN or Wi-Fi):
+                      </div>
+                    </div>
+                    {copiedUrl && (
+                      <span style={{ background: "#ecfdf5", color: "#059669", padding: "3px 10px", borderRadius: "999px", fontSize: "0.74rem", fontWeight: 700 }}>
+                        ✓ Copied: {copiedUrl}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", alignItems: "center" }}>
+                    {(networkInfo?.interfaces || []).map((iface) => (
+                      <button
+                        key={`${iface.name}-${iface.ip}`}
+                        type="button"
+                        onClick={() => {
+                          setSelectedDeviceOrigin(iface.posUrl);
+                          navigator.clipboard?.writeText(iface.posUrl).catch(() => {});
+                          setCopiedUrl(iface.posUrl);
+                          setTimeout(() => setCopiedUrl(null), 2500);
+                        }}
+                        style={{
+                          padding: "6px 12px",
+                          borderRadius: "8px",
+                          border: selectedDeviceOrigin === iface.posUrl ? "1.5px solid #2563eb" : "1px solid var(--border)",
+                          background: selectedDeviceOrigin === iface.posUrl ? "rgba(37, 99, 235, 0.12)" : "var(--bg-base)",
+                          color: "var(--text-primary)",
+                          fontSize: "0.78rem",
+                          fontWeight: 700,
+                          fontFamily: "monospace",
+                          cursor: "pointer",
+                        }}
+                        title={`Adapter: ${iface.name} — click to preview & copy URL`}
+                      >
+                        {iface.type === "WIFI" ? "📶 Wi-Fi" : iface.type === "LAN" ? "🔌 Wired LAN" : "🌐 Network"}: {iface.posUrl}
+                      </button>
+                    ))}
+                    {networkInfo?.mdnsHost && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const mdnsUrl = `http://${networkInfo.mdnsHost}:4444`;
+                          setSelectedDeviceOrigin(mdnsUrl);
+                          navigator.clipboard?.writeText(mdnsUrl).catch(() => {});
+                          setCopiedUrl(mdnsUrl);
+                          setTimeout(() => setCopiedUrl(null), 2500);
+                        }}
+                        style={{
+                          padding: "6px 12px",
+                          borderRadius: "8px",
+                          border: selectedDeviceOrigin === `http://${networkInfo.mdnsHost}:4444` ? "1.5px solid #059669" : "1px solid var(--border)",
+                          background: selectedDeviceOrigin === `http://${networkInfo.mdnsHost}:4444` ? "rgba(16, 185, 129, 0.12)" : "var(--bg-base)",
+                          color: "var(--text-primary)",
+                          fontSize: "0.78rem",
+                          fontWeight: 700,
+                          fontFamily: "monospace",
+                          cursor: "pointer",
+                        }}
+                        title="Works across both Wi-Fi & Wired LAN even if router DHCP changes IP"
+                      >
+                        🏷️ Hostname (Wi-Fi + LAN): http://{networkInfo.mdnsHost}:4444
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 {/* Section Title */}
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "16px" }}>
                   <div>
@@ -1420,7 +1520,7 @@ export default function AdminDashboard() {
                             <h4 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800, color: "var(--text-primary)" }}>
                               POS Terminal
                             </h4>
-                            <span style={{ fontSize: "0.72rem", color: "#64748b", fontFamily: "monospace" }}>http://localhost:4444/</span>
+                            <span style={{ fontSize: "0.72rem", color: "#64748b", fontFamily: "monospace" }}>{selectedDeviceOrigin}/</span>
                           </div>
                         </div>
                         <span style={{ background: "#ecfdf5", color: "#059669", padding: "2px 8px", borderRadius: "999px", fontSize: "0.72rem", fontWeight: 800 }}>
@@ -1481,7 +1581,7 @@ export default function AdminDashboard() {
                             <h4 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800, color: "var(--text-primary)" }}>
                               Captain & Waiter App
                             </h4>
-                            <span style={{ fontSize: "0.72rem", color: "#64748b", fontFamily: "monospace" }}>http://localhost:4444/waiter</span>
+                            <span style={{ fontSize: "0.72rem", color: "#64748b", fontFamily: "monospace" }}>{selectedDeviceOrigin}/waiter</span>
                           </div>
                         </div>
                         <span style={{ background: "#ecfdf5", color: "#059669", padding: "2px 8px", borderRadius: "999px", fontSize: "0.72rem", fontWeight: 800 }}>
@@ -1542,7 +1642,7 @@ export default function AdminDashboard() {
                             <h4 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800, color: "var(--text-primary)" }}>
                               Live Orders Register
                             </h4>
-                            <span style={{ fontSize: "0.72rem", color: "#64748b", fontFamily: "monospace" }}>http://localhost:4444/orders?tab=live</span>
+                            <span style={{ fontSize: "0.72rem", color: "#64748b", fontFamily: "monospace" }}>{selectedDeviceOrigin}/orders?tab=live</span>
                           </div>
                         </div>
                         <span style={{ background: "#ecfdf5", color: "#059669", padding: "2px 8px", borderRadius: "999px", fontSize: "0.72rem", fontWeight: 800 }}>
@@ -1603,7 +1703,7 @@ export default function AdminDashboard() {
                             <h4 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800, color: "var(--text-primary)" }}>
                               All Orders Registry
                             </h4>
-                            <span style={{ fontSize: "0.72rem", color: "#64748b", fontFamily: "monospace" }}>http://localhost:4444/orders?tab=all</span>
+                            <span style={{ fontSize: "0.72rem", color: "#64748b", fontFamily: "monospace" }}>{selectedDeviceOrigin}/orders?tab=all</span>
                           </div>
                         </div>
                         <span style={{ background: "#ecfdf5", color: "#059669", padding: "2px 8px", borderRadius: "999px", fontSize: "0.72rem", fontWeight: 800 }}>
@@ -1664,7 +1764,7 @@ export default function AdminDashboard() {
                             <h4 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800, color: "var(--text-primary)" }}>
                               Online Orders (Aggregators)
                             </h4>
-                            <span style={{ fontSize: "0.72rem", color: "#64748b", fontFamily: "monospace" }}>http://localhost:4444/orders?tab=online</span>
+                            <span style={{ fontSize: "0.72rem", color: "#64748b", fontFamily: "monospace" }}>{selectedDeviceOrigin}/orders?tab=online</span>
                           </div>
                         </div>
                         <span style={{ background: "#ecfdf5", color: "#059669", padding: "2px 8px", borderRadius: "999px", fontSize: "0.72rem", fontWeight: 800 }}>
@@ -1725,7 +1825,7 @@ export default function AdminDashboard() {
                             <h4 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800, color: "var(--text-primary)" }}>
                               Kitchen Display & KOT
                             </h4>
-                            <span style={{ fontSize: "0.72rem", color: "#64748b", fontFamily: "monospace" }}>http://localhost:4444/kitchen</span>
+                            <span style={{ fontSize: "0.72rem", color: "#64748b", fontFamily: "monospace" }}>{selectedDeviceOrigin}/kitchen</span>
                           </div>
                         </div>
                         <span style={{ background: "#ecfdf5", color: "#059669", padding: "2px 8px", borderRadius: "999px", fontSize: "0.72rem", fontWeight: 800 }}>

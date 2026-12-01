@@ -76,22 +76,97 @@ export function createApp(): Express {
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
   app.get('/healthz', (_req, res) => res.json({ status: 'ok', database: 'connected' }));
 
-  app.get('/system/network-ip', (_req, res) => {
+  app.get('/system/network-ip', (req, res) => {
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const os = require('os');
       const nets = os.networkInterfaces();
-      const ips: string[] = [];
+      const hostname = os.hostname() || '';
+      const mdnsHost = hostname ? `${hostname}.local` : null;
+
+      type AdapterType = 'WIFI' | 'LAN' | 'OTHER';
+      interface NetworkAdapterInfo {
+        name: string;
+        type: AdapterType;
+        ip: string;
+        netmask: string;
+        posUrl: string;
+        apiUrl: string;
+        isVirtual: boolean;
+      }
+
+      const virtualPattern = /(vethernet|wsl|docker|vmware|virtualbox|vbox|hyper-v|loopback|tailscale|zerotier|hamachi|bluetooth|teredo|isatap)/i;
+      const wifiPattern = /(wi-?fi|wlan|wireless|802\.11|airport)/i;
+      const lanPattern = /(ethernet|eth\d|lan|en\d|local area connection|realtek|intel\(r\).*connection)/i;
+
+      const allAdapters: NetworkAdapterInfo[] = [];
+
       for (const name of Object.keys(nets)) {
         for (const net of nets[name] || []) {
-          if (net.family === 'IPv4' && !net.internal) {
-            ips.push(net.address);
-          }
+          if (net.family !== 'IPv4' || net.internal) continue;
+          // Skip APIPA auto-config link-local addresses (169.254.x.x)
+          if (net.address.startsWith('169.254.')) continue;
+
+          const isVirtual = virtualPattern.test(name);
+          let type: AdapterType = 'OTHER';
+          if (wifiPattern.test(name)) type = 'WIFI';
+          else if (lanPattern.test(name)) type = 'LAN';
+
+          allAdapters.push({
+            name,
+            type,
+            ip: net.address,
+            netmask: net.netmask || '255.255.255.0',
+            posUrl: `http://${net.address}:4444`,
+            apiUrl: `http://${net.address}:4001`,
+            isVirtual,
+          });
         }
       }
-      res.json({ ips, primaryIp: ips[0] || null });
+
+      const physical = allAdapters.filter((a) => !a.isVirtual);
+      const candidates = physical.length > 0 ? physical : allAdapters;
+
+      // Sort: WIFI & LAN first, prioritize private RFC1918 (192.168.*, 10.*, 172.16-31.*)
+      const scoreAdapter = (a: NetworkAdapterInfo) => {
+        let score = 0;
+        if (a.type === 'WIFI') score += 30;
+        else if (a.type === 'LAN') score += 25;
+        else score += 10;
+        if (a.ip.startsWith('192.168.')) score += 15;
+        else if (a.ip.startsWith('10.')) score += 10;
+        return score;
+      };
+      candidates.sort((a, b) => scoreAdapter(b) - scoreAdapter(a));
+
+      const wifiIps = candidates.filter((a) => a.type === 'WIFI').map((a) => a.ip);
+      const lanIps = candidates.filter((a) => a.type === 'LAN').map((a) => a.ip);
+      const ips = candidates.map((a) => a.ip);
+
+      const requestHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(':')[0];
+      const matchedIp = ips.includes(requestHost) ? requestHost : null;
+
+      res.json({
+        ips,
+        wifiIps,
+        lanIps,
+        primaryIp: matchedIp || wifiIps[0] || lanIps[0] || ips[0] || null,
+        hostname,
+        mdnsHost,
+        clientHost: requestHost || null,
+        interfaces: candidates,
+      });
     } catch {
-      res.json({ ips: [], primaryIp: null });
+      res.json({
+        ips: [],
+        wifiIps: [],
+        lanIps: [],
+        primaryIp: null,
+        hostname: '',
+        mdnsHost: null,
+        clientHost: null,
+        interfaces: [],
+      });
     }
   });
 

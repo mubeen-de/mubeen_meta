@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/router";
-import { getApiBase } from "../lib/auth";
+import { apiFetchWithFallback } from "../lib/auth";
 
 interface StaffProfile {
   id: string;
@@ -68,7 +68,7 @@ export default function CaptainPinLoginModal({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${getApiBase()}/auth/pin-login`, {
+      const res = await apiFetchWithFallback("/auth/pin-login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

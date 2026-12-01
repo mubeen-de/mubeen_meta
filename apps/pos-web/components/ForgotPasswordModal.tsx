@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { getApiBase } from "../lib/auth";
+import { apiFetchWithFallback } from "../lib/auth";
 
 interface ForgotPasswordModalProps {
   isOpen: boolean;
@@ -43,8 +43,7 @@ export default function ForgotPasswordModal({
     setRecoveryResult(null);
 
     try {
-      const apiBase = getApiBase();
-      const res = await fetch(`${apiBase}/auth/forgot-password`, {
+      const res = await apiFetchWithFallback("/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: targetEmail, outletId: initialOutletId }),

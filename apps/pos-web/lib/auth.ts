@@ -3,9 +3,50 @@
 // GET /auth/me responses (apps/api/src/routes/auth.ts).
 import { useEffect, useState } from "react";
 
+const LAN_SERVER_STORAGE_KEY = "kapmeta_lan_server_ip";
+const PROXY_FALLBACK_SESSION_KEY = "kapmeta_use_api_proxy";
+
+function normalizeCustomServerUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  if (trimmed.startsWith("/")) return trimmed;
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  try {
+    const parsed = new URL(withProto);
+    if (!parsed.port) {
+      parsed.port = "4001";
+    }
+    return parsed.origin;
+  } catch {
+    return withProto;
+  }
+}
+
 export function getApiBase(): string {
   if (typeof window !== "undefined") {
     if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
+
+    const currentHost = window.location.hostname;
+    const isBrowserOnLan = currentHost !== "localhost" && currentHost !== "127.0.0.1";
+
+    try {
+      const savedLanIp = window.localStorage.getItem(LAN_SERVER_STORAGE_KEY);
+      if (savedLanIp && savedLanIp.trim()) {
+        const normalized = normalizeCustomServerUrl(savedLanIp);
+        const pointsToLocalhost =
+          normalized.includes("localhost") || normalized.includes("127.0.0.1");
+        // Ignore stale "localhost" override when device opened via real Wi-Fi/LAN IP
+        if (normalized && !(isBrowserOnLan && pointsToLocalhost)) {
+          return normalized;
+        }
+      }
+      if (window.sessionStorage.getItem(PROXY_FALLBACK_SESSION_KEY) === "1") {
+        return "/api-proxy";
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+
     return `${window.location.protocol}//${window.location.hostname}:4001`;
   }
   return process.env.NEXT_PUBLIC_API_URL || "http://localhost:4001";
@@ -14,10 +55,89 @@ export function getApiBase(): string {
 export function getWsBase(): string {
   if (typeof window !== "undefined") {
     if (process.env.NEXT_PUBLIC_WS_URL) return process.env.NEXT_PUBLIC_WS_URL;
+
+    const currentHost = window.location.hostname;
+    const isBrowserOnLan = currentHost !== "localhost" && currentHost !== "127.0.0.1";
+
+    try {
+      const savedLanIp = window.localStorage.getItem(LAN_SERVER_STORAGE_KEY);
+      if (savedLanIp && savedLanIp.trim()) {
+        const normalized = normalizeCustomServerUrl(savedLanIp);
+        const pointsToLocalhost =
+          normalized.includes("localhost") || normalized.includes("127.0.0.1");
+        if (normalized && !normalized.startsWith("/") && !(isBrowserOnLan && pointsToLocalhost)) {
+          const parsed = new URL(normalized);
+          const wsProto = parsed.protocol === "https:" ? "wss:" : "ws:";
+          return `${wsProto}//${parsed.hostname}:${parsed.port || "4001"}/ws`;
+        }
+      }
+    } catch {
+      // Ignore
+    }
+
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     return `${protocol}//${window.location.hostname}:4001/ws`;
   }
   return process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:4001/ws";
+}
+
+export async function apiFetchWithFallback(
+  path: string,
+  options: RequestInit = {}
+): Promise<Response> {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  if (path.startsWith("http://") || path.startsWith("https://")) {
+    return fetch(path, options);
+  }
+
+  const base = getApiBase();
+  try {
+    return await fetch(`${base}${normalizedPath}`, options);
+  } catch (err) {
+    // If direct :4001 fails (e.g. Wi-Fi / Public firewall blocks port 4001 while port 4444 is open),
+    // automatically retry through Next.js same-origin /api-proxy rewrite.
+    if (isBrowser() && base !== "/api-proxy") {
+      const proxyRes = await fetch(`/api-proxy${normalizedPath}`, options);
+      try {
+        window.sessionStorage.setItem(PROXY_FALLBACK_SESSION_KEY, "1");
+      } catch {
+        // Ignore storage errors
+      }
+      return proxyRes;
+    }
+    throw err;
+  }
+}
+
+export interface NetworkAdapterInfo {
+  name: string;
+  type: "WIFI" | "LAN" | "OTHER";
+  ip: string;
+  netmask: string;
+  posUrl: string;
+  apiUrl: string;
+  isVirtual: boolean;
+}
+
+export interface SystemNetworkInfo {
+  ips: string[];
+  wifiIps?: string[];
+  lanIps?: string[];
+  primaryIp: string | null;
+  hostname?: string;
+  mdnsHost?: string | null;
+  clientHost?: string | null;
+  interfaces?: NetworkAdapterInfo[];
+}
+
+export async function fetchSystemNetworkInfo(): Promise<SystemNetworkInfo | null> {
+  try {
+    const res = await apiFetchWithFallback("/system/network-ip");
+    if (!res.ok) return null;
+    return (await res.json()) as SystemNetworkInfo;
+  } catch {
+    return null;
+  }
 }
 
 export const API_BASE = "http://localhost:4001";
@@ -112,8 +232,7 @@ export async function login(
   outletId: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    const base = getApiBase();
-    const res = await fetch(`${base}/auth/login`, {
+    const res = await apiFetchWithFallback("/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password, outletId }),
@@ -155,8 +274,7 @@ export async function logout(): Promise<void> {
   const stored = getStoredSessionFull();
   if (stored?.sessionId) {
     try {
-      const base = getApiBase();
-      await fetch(`${base}/auth/logout`, {
+      await apiFetchWithFallback("/auth/logout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId: stored.sessionId }),
@@ -185,8 +303,7 @@ export async function fetchMyOutlets(): Promise<OutletSummary[]> {
   const session = getSession();
   if (!session) return [];
   try {
-    const base = getApiBase();
-    const res = await fetch(`${base}/auth/outlets/mine`, {
+    const res = await apiFetchWithFallback("/auth/outlets/mine", {
       headers: { Authorization: `Bearer ${session.accessToken}` },
     });
     if (!res.ok) return [];
@@ -203,8 +320,7 @@ export async function switchOutlet(outletId: string): Promise<{ ok: true } | { o
   const session = getSession();
   if (!session) return { ok: false, error: "NOT_LOGGED_IN" };
   try {
-    const base = getApiBase();
-    const res = await fetch(`${base}/auth/switch-outlet`, {
+    const res = await apiFetchWithFallback("/auth/switch-outlet", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -245,8 +361,7 @@ export async function fetchMe(): Promise<MeResponse | null> {
   const session = getSession();
   if (!session) return null;
   try {
-    const base = getApiBase();
-    const res = await fetch(`${base}/auth/me`, {
+    const res = await apiFetchWithFallback("/auth/me", {
       headers: { Authorization: `Bearer ${session.accessToken}` },
     });
     if (!res.ok) return null;
@@ -263,8 +378,7 @@ export async function verifyPin(pin: string): Promise<boolean> {
   const session = getSession();
   if (!session) return false;
   try {
-    const base = getApiBase();
-    const res = await fetch(`${base}/auth/verify-pin`, {
+    const res = await apiFetchWithFallback("/auth/verify-pin", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -293,13 +407,8 @@ export async function authedFetch(url: string, options: RequestInit = {}): Promi
   if (options.body && typeof options.body === "string" && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  if (options.body && typeof options.body === "string" && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
 
-  const base = getApiBase();
-  const finalUrl = url.startsWith("http://") || url.startsWith("https://") ? url : `${base}${url.startsWith("/") ? "" : "/"}${url}`;
-  const res = await fetch(finalUrl, { ...options, headers });
+  const res = await apiFetchWithFallback(url, { ...options, headers });
 
   if (res.status === 401) {
     if (isBrowser()) {

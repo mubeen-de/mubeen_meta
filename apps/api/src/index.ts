@@ -29,11 +29,12 @@ server.on("error", (err: NodeJS.ErrnoException) => {
   throw err;
 });
 
-server.listen(port, () => {
+const host = process.env.API_HOST || "0.0.0.0";
+server.listen(port, host, () => {
   startOutboxProcessor(prisma);
   startAvailabilityScheduler(prisma);
   // eslint-disable-next-line no-console
-  console.log(`Kapmeta API listening on port ${port}`);
+  console.log(`Kapmeta API listening on ${host}:${port}`);
 });
 
 process.on("SIGTERM", () => server.close());

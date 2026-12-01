@@ -16,6 +16,18 @@ function getApiBase(): string {
   return "http://localhost:4001";
 }
 
+async function publicFetch(path: string, options: RequestInit = {}): Promise<Response> {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  try {
+    return await fetch(`${getApiBase()}${normalized}`, options);
+  } catch (err) {
+    if (typeof window !== "undefined") {
+      return fetch(`/api-proxy${normalized}`, options);
+    }
+    throw err;
+  }
+}
+
 interface MenuItemApi {
   id: string;
   name: string;
@@ -103,7 +115,7 @@ export default function TableSelfOrderPage() {
     if (!tableId) return;
     setLoading(true);
     setLoadError(null);
-    fetch(`${getApiBase()}/public/tables/${tableId}/menu`)
+    publicFetch(`/public/tables/${tableId}/menu`)
       .then(async (res) => {
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
@@ -167,7 +179,7 @@ export default function TableSelfOrderPage() {
     setSubmitError(null);
     try {
       const idempotencyKey = `qr-${menu.table.id}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const res = await fetch(`${getApiBase()}/public/tables/${menu.table.id}/order`, {
+      const res = await publicFetch(`/public/tables/${menu.table.id}/order`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

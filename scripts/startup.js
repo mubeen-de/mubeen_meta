@@ -180,6 +180,25 @@ async function pollServices() {
   showDashboard();
 }
 
+function getLocalNetworkUrls() {
+  const os = require('os');
+  const nets = os.networkInterfaces();
+  const virtualRe = /(vethernet|wsl|docker|vmware|virtualbox|vbox|hyper-v|loopback|tailscale|zerotier|hamachi|bluetooth|teredo|isatap)/i;
+  const wifiRe = /(wi-?fi|wlan|wireless|802\.11|airport)/i;
+  const lanRe = /(ethernet|eth\d|lan|en\d|local area connection)/i;
+  const list = [];
+  for (const name of Object.keys(nets)) {
+    if (virtualRe.test(name)) continue;
+    for (const net of nets[name] || []) {
+      if (net.family === 'IPv4' && !net.internal && !net.address.startsWith('169.254.')) {
+        const tag = wifiRe.test(name) ? 'Wi-Fi' : lanRe.test(name) ? 'Wired LAN' : name;
+        list.push({ name, tag, ip: net.address });
+      }
+    }
+  }
+  return { hostname: os.hostname(), list };
+}
+
 function showDashboard() {
   console.log('\n\x1b[32m=======================================================================\x1b[0m');
   console.log('\x1b[32m   KAPMETA POS PLATFORM — LIVE CONTROL DASHBOARD (ONLINE)   \x1b[0m');
@@ -187,7 +206,16 @@ function showDashboard() {
   console.log('\x1b[36m  [SERVICES STATUS]\x1b[0m');
   console.log('  - POS Web UI       : http://localhost:4444          [\x1b[32m🟢 READY\x1b[0m]');
   console.log('  - API Gateway      : http://localhost:4001/health   [\x1b[32m🟢 READY\x1b[0m]');
-  console.log('  - PostgreSQL DB    : localhost:5432 (kapmeta)      [\x1b[32m🟢 CONNECTED\x1b[0m]\n');
+  console.log('  - PostgreSQL DB    : localhost:5432 (kapmeta)      [\x1b[32m🟢 CONNECTED\x1b[0m]');
+  const netInfo = getLocalNetworkUrls();
+  console.log('\n\x1b[36m  [MULTI-DEVICE ACCESS (Wi-Fi & Wired LAN)]\x1b[0m');
+  netInfo.list.forEach((n) => {
+    console.log(`  - ${n.tag.padEnd(16)}: http://${n.ip}:4444  (API: :4001)`);
+  });
+  if (netInfo.hostname) {
+    console.log(`  - mDNS Hostname  : http://${netInfo.hostname}.local:4444`);
+  }
+  console.log('');
   console.log('\x1b[36m  [LOG FILES]\x1b[0m');
   console.log(`  - App Events       : logs/app/app-${currentDate}.log`);
   console.log(`  - API Gateway Log  : logs/api/api-${currentDate}.log`);

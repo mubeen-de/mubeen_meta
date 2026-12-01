@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { fetchSystemNetworkInfo, type NetworkAdapterInfo } from "../lib/auth";
 
 export interface DiningTable {
   id: string;
@@ -47,6 +48,8 @@ export default function CaptainMenuQrModal({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [customHost, setCustomHost] = useState<string>("");
   const [detectedIps, setDetectedIps] = useState<string[]>([]);
+  const [detectedInterfaces, setDetectedInterfaces] = useState<NetworkAdapterInfo[]>([]);
+  const [mdnsHost, setMdnsHost] = useState<string | null>(null);
   const [showHostInput, setShowHostInput] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
 
@@ -73,22 +76,40 @@ export default function CaptainMenuQrModal({
         setCustomHost(savedHost);
       }
 
-      // Auto-detect local Wi-Fi IP from backend API
-      const apiHost = `${window.location.protocol}//${window.location.hostname}:4001`;
-      fetch(`${apiHost}/system/network-ip`)
-        .then((res) => res.json())
-        .then((data) => {
-          if (data?.ips && Array.isArray(data.ips)) {
-            setDetectedIps(data.ips);
-            // If current saved host is localhost or missing, and a real LAN IP is found, auto-suggest it
-            if ((!savedHost || savedHost.includes("localhost") || savedHost.includes("127.0.0.1")) && data.primaryIp) {
-              const autoHost = `http://${data.primaryIp}:4444`;
-              setCustomHost(autoHost);
-              localStorage.setItem("kapmeta_customer_qr_host", autoHost);
+      // Auto-detect live Wi-Fi / LAN IPs via backend (with /api-proxy fallback)
+      fetchSystemNetworkInfo().then((data) => {
+        if (data?.ips && Array.isArray(data.ips)) {
+          setDetectedIps(data.ips);
+          if (data.interfaces) setDetectedInterfaces(data.interfaces);
+          if (data.mdnsHost) setMdnsHost(data.mdnsHost);
+
+          const validHosts = new Set([
+            ...data.ips,
+            ...(data.mdnsHost ? [data.mdnsHost] : []),
+          ]);
+          let savedHostname = "";
+          if (savedHost) {
+            try {
+              savedHostname = new URL(savedHost).hostname;
+            } catch {
+              savedHostname = "";
             }
           }
-        })
-        .catch(() => {});
+
+          const isSavedStaleOrLocal =
+            !savedHost ||
+            savedHost.includes("localhost") ||
+            savedHost.includes("127.0.0.1") ||
+            (savedHostname && !validHosts.has(savedHostname));
+
+          const preferredIp = data.wifiIps?.[0] || data.primaryIp;
+          if (isSavedStaleOrLocal && preferredIp) {
+            const autoHost = `http://${preferredIp}:4444`;
+            setCustomHost(autoHost);
+            localStorage.setItem("kapmeta_customer_qr_host", autoHost);
+          }
+        }
+      });
     }
   }, []);
 
@@ -343,19 +364,50 @@ export default function CaptainMenuQrModal({
               <label className="text-[11px] font-semibold text-slate-300 block">
                 Local POS Server Host / IP (for customer phones on restaurant Wi-Fi)
               </label>
-              {detectedIps.length > 0 && (
+              {(detectedInterfaces.length > 0 || detectedIps.length > 0 || mdnsHost) && (
                 <div className="flex items-center gap-1.5 flex-wrap pb-1">
-                  <span className="text-[10px] text-slate-400">Detected:</span>
-                  {detectedIps.map((ip) => (
+                  <span className="text-[10px] text-slate-400">Active IPs:</span>
+                  {detectedInterfaces.length > 0
+                    ? detectedInterfaces.map((iface) => (
+                        <button
+                          key={`${iface.name}-${iface.ip}`}
+                          type="button"
+                          onClick={() => {
+                            setCustomHost(iface.posUrl);
+                            localStorage.setItem("kapmeta_customer_qr_host", iface.posUrl);
+                          }}
+                          className="text-[10px] bg-slate-800 hover:bg-slate-700 text-indigo-300 px-2 py-0.5 rounded-md font-mono border border-slate-700"
+                        >
+                          {iface.type === "WIFI" ? "📶 Wi-Fi" : iface.type === "LAN" ? "🔌 LAN" : "🌐"} {iface.ip}:4444
+                        </button>
+                      ))
+                    : detectedIps.map((ip) => (
+                        <button
+                          key={ip}
+                          type="button"
+                          onClick={() => {
+                            const url = `http://${ip}:4444`;
+                            setCustomHost(url);
+                            localStorage.setItem("kapmeta_customer_qr_host", url);
+                          }}
+                          className="text-[10px] bg-slate-800 hover:bg-slate-700 text-indigo-300 px-2 py-0.5 rounded-md font-mono border border-slate-700"
+                        >
+                          {ip}:4444
+                        </button>
+                      ))}
+                  {mdnsHost && (
                     <button
-                      key={ip}
                       type="button"
-                      onClick={() => setCustomHost(`http://${ip}:4444`)}
-                      className="text-[10px] bg-slate-800 hover:bg-slate-700 text-indigo-300 px-2 py-0.5 rounded-md font-mono border border-slate-700"
+                      onClick={() => {
+                        const url = `http://${mdnsHost}:4444`;
+                        setCustomHost(url);
+                        localStorage.setItem("kapmeta_customer_qr_host", url);
+                      }}
+                      className="text-[10px] bg-slate-800 hover:bg-slate-700 text-emerald-300 px-2 py-0.5 rounded-md font-mono border border-slate-700"
                     >
-                      {ip}:4444
+                      🏷️ {mdnsHost}:4444
                     </button>
-                  ))}
+                  )}
                 </div>
               )}
               <div className="flex gap-2">

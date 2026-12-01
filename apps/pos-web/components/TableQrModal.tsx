@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { fetchSystemNetworkInfo, type NetworkAdapterInfo } from "../lib/auth";
 
 interface TableQrModalProps {
   isOpen: boolean;
@@ -16,6 +17,8 @@ export default function TableQrModal({
   const [selectedId, setSelectedId] = useState(initialTableId || tables[0]?.id || "");
   const [customHost, setCustomHost] = useState("");
   const [detectedIps, setDetectedIps] = useState<string[]>([]);
+  const [detectedInterfaces, setDetectedInterfaces] = useState<NetworkAdapterInfo[]>([]);
+  const [mdnsHost, setMdnsHost] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   React.useEffect(() => {
@@ -31,20 +34,39 @@ export default function TableQrModal({
       const saved = localStorage.getItem("kapmeta_customer_qr_host");
       if (saved) setCustomHost(saved);
 
-      const apiHost = `${window.location.protocol}//${window.location.hostname}:4001`;
-      fetch(`${apiHost}/system/network-ip`)
-        .then((res) => res.json())
-        .then((data) => {
-          if (data?.ips && Array.isArray(data.ips)) {
-            setDetectedIps(data.ips);
-            if ((!saved || saved.includes("localhost") || saved.includes("127.0.0.1")) && data.primaryIp) {
-              const autoHost = `http://${data.primaryIp}:4444`;
-              setCustomHost(autoHost);
-              localStorage.setItem("kapmeta_customer_qr_host", autoHost);
+      fetchSystemNetworkInfo().then((data) => {
+        if (data?.ips && Array.isArray(data.ips)) {
+          setDetectedIps(data.ips);
+          if (data.interfaces) setDetectedInterfaces(data.interfaces);
+          if (data.mdnsHost) setMdnsHost(data.mdnsHost);
+
+          const validHosts = new Set([
+            ...data.ips,
+            ...(data.mdnsHost ? [data.mdnsHost] : []),
+          ]);
+          let savedHostname = "";
+          if (saved) {
+            try {
+              savedHostname = new URL(saved).hostname;
+            } catch {
+              savedHostname = "";
             }
           }
-        })
-        .catch(() => {});
+
+          const isSavedStaleOrLocal =
+            !saved ||
+            saved.includes("localhost") ||
+            saved.includes("127.0.0.1") ||
+            (savedHostname && !validHosts.has(savedHostname));
+
+          const preferredIp = data.wifiIps?.[0] || data.primaryIp;
+          if (isSavedStaleOrLocal && preferredIp) {
+            const autoHost = `http://${preferredIp}:4444`;
+            setCustomHost(autoHost);
+            localStorage.setItem("kapmeta_customer_qr_host", autoHost);
+          }
+        }
+      });
     }
   }, []);
 
@@ -187,6 +209,45 @@ export default function TableQrModal({
           <p className="text-xs text-slate-400 max-w-xs">
             Guests can scan this QR code with their phone camera to browse the live menu and send KOTs.
           </p>
+
+          {(detectedInterfaces.length > 0 || mdnsHost) && (
+            <div className="w-full flex flex-wrap items-center justify-center gap-1.5">
+              {detectedInterfaces.map((iface) => (
+                <button
+                  key={`${iface.name}-${iface.ip}`}
+                  type="button"
+                  onClick={() => {
+                    setCustomHost(iface.posUrl);
+                    localStorage.setItem("kapmeta_customer_qr_host", iface.posUrl);
+                  }}
+                  className={`text-[10px] font-mono px-2 py-1 rounded-lg border ${
+                    origin === iface.posUrl
+                      ? "bg-emerald-500/20 border-emerald-400 text-emerald-200 font-bold"
+                      : "bg-slate-800 border-slate-700 text-slate-300"
+                  }`}
+                >
+                  {iface.type === "WIFI" ? "📶 Wi-Fi" : iface.type === "LAN" ? "🔌 LAN" : "🌐"} {iface.ip}
+                </button>
+              ))}
+              {mdnsHost && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = `http://${mdnsHost}:4444`;
+                    setCustomHost(url);
+                    localStorage.setItem("kapmeta_customer_qr_host", url);
+                  }}
+                  className={`text-[10px] font-mono px-2 py-1 rounded-lg border ${
+                    origin === `http://${mdnsHost}:4444`
+                      ? "bg-emerald-500/20 border-emerald-400 text-emerald-200 font-bold"
+                      : "bg-slate-800 border-slate-700 text-slate-300"
+                  }`}
+                >
+                  🏷️ {mdnsHost}
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Action Buttons */}
           <div className="grid grid-cols-2 gap-3 w-full pt-2">
