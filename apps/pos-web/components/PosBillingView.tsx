@@ -137,7 +137,7 @@ export default function PosBillingView({
         setShowCustomerPanel(false);
       } else if (deliveryActive) {
         setOrderMode("DELIVERY");
-        setShowCustomerPanel(true);
+        setShowCustomerPanel(false);
       }
     } else if (!deliveryActive && orderMode === "DELIVERY") {
       if (dineInActive) {
@@ -145,15 +145,15 @@ export default function PosBillingView({
         setShowCustomerPanel(false);
       } else if (takeawayActive) {
         setOrderMode("PICKUP");
-        setShowCustomerPanel(true);
+        setShowCustomerPanel(false);
       }
     } else if (!dineInActive && orderMode === "DINE_IN") {
       if (takeawayActive) {
         setOrderMode("PICKUP");
-        setShowCustomerPanel(true);
+        setShowCustomerPanel(false);
       } else if (deliveryActive) {
         setOrderMode("DELIVERY");
-        setShowCustomerPanel(true);
+        setShowCustomerPanel(false);
       }
     }
   }, [takeawayActive, deliveryActive, dineInActive, orderMode]);
@@ -357,7 +357,7 @@ export default function PosBillingView({
   const [customerName, setCustomerName] = useState("");
   const [customerAddress, setCustomerAddress] = useState("");
   const [customerLocality, setCustomerLocality] = useState("");
-  const [showCustomerPanel, setShowCustomerPanel] = useState(initialMode !== "DINE_IN");
+  const [showCustomerPanel, setShowCustomerPanel] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState(false);
 
   // User Authentication & Cashier Authorization
@@ -1926,7 +1926,7 @@ export default function PosBillingView({
                 if (!deliveryActive) return;
                 setOrderMode("DELIVERY");
                 setPriceChannel("PARCEL");
-                setShowCustomerPanel(true);
+                setShowCustomerPanel(false);
               }}
               title={!deliveryActive ? "Delivery is paused in Store Operations" : "Delivery (Parcel Rates)"}
             >
@@ -1942,7 +1942,7 @@ export default function PosBillingView({
                 if (!takeawayActive) return;
                 setOrderMode("PICKUP");
                 setPriceChannel("PARCEL");
-                setShowCustomerPanel(true);
+                setShowCustomerPanel(false);
               }}
               title={!takeawayActive ? "Takeaway & Direct Pickup is paused in Store Operations" : "Pick Up (Zomato / Swiggy Rates)"}
             >
