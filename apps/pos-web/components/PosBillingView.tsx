@@ -173,11 +173,22 @@ export default function PosBillingView({
   const [channelOrderRef, setChannelOrderRef] = useState("");
 
   // Cart & Table Metadata
+  const [selectedTableId, setSelectedTableId] = useState(initialTableId);
   const [tableNumber, setTableNumber] = useState(initialTable || "Select Table");
   const [tableSection, setTableSection] = useState("Main Dining");
   const [coversCount, setCoversCount] = useState(2);
   const [waiterName, setWaiterName] = useState("Captain 1");
   const [cart, setCart] = useState<CartItem[]>([]);
+
+  // Cashier Change / Switch / Transfer Table Modal State
+  const [showChangeTableModal, setShowChangeTableModal] = useState(false);
+  const [changeTableAction, setChangeTableAction] = useState<"TRANSFER" | "SWITCH">("TRANSFER");
+  const [changingTable, setChangingTable] = useState(false);
+  const [changeTableReason, setChangeTableReason] = useState("Customer Shifted Table");
+
+  useEffect(() => {
+    setSelectedTableId(initialTableId);
+  }, [initialTableId]);
 
   // Active Running Order from Table & Multi-KOT Waves
   const [activeOrder, setActiveOrder] = useState<any | null>(null);
@@ -582,13 +593,13 @@ export default function PosBillingView({
       const res = await authedFetch("/tables");
       if (res.ok) {
         const data = await res.json();
-        setAllFloorTables(Array.isArray(data) ? data.filter((t: any) => t.id !== initialTableId) : []);
+        setAllFloorTables(Array.isArray(data) ? data.filter((t: any) => t.id !== selectedTableId) : []);
       }
     } catch (_) {}
   };
 
   const handleConfirmMoveItem = async () => {
-    if (!moveTargetItem || !initialTableId || !moveTargetTableId) {
+    if (!moveTargetItem || !selectedTableId || !moveTargetTableId) {
       alert("Please select destination table.");
       return;
     }
@@ -602,7 +613,7 @@ export default function PosBillingView({
       const res = await authedFetch("/tables/transfer", {
         method: "POST",
         body: JSON.stringify({
-          sourceTableId: initialTableId,
+          sourceTableId: selectedTableId,
           targetTableId: moveTargetTableId,
           transferMode: "ITEM",
           orderItemId: moveTargetItem.id,
@@ -621,6 +632,64 @@ export default function PosBillingView({
     } finally {
       setMovingItem(false);
     }
+  };
+
+  const handleOpenChangeTableModal = async () => {
+    setChangeTableAction(activeOrder?.id && selectedTableId ? "TRANSFER" : "SWITCH");
+    setChangeTableReason("Customer Shifted Table");
+    setShowChangeTableModal(true);
+    try {
+      const res = await authedFetch("/tables");
+      if (res.ok) {
+        const data = await res.json();
+        setAllFloorTables(Array.isArray(data) ? data : []);
+      }
+    } catch (_) {}
+  };
+
+  const handleSelectFloorTable = async (target: any) => {
+    if (!target?.id) return;
+    if (target.id === selectedTableId) {
+      setShowChangeTableModal(false);
+      return;
+    }
+    if (changeTableAction === "TRANSFER" && activeOrder?.id && selectedTableId) {
+      setChangingTable(true);
+      try {
+        const res = await authedFetch("/tables/transfer", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sourceTableId: selectedTableId,
+            targetTableId: target.id,
+            transferMode: "FULL_TABLE",
+            reason: changeTableReason || "Customer Shifted Table",
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || err.message || "Failed to transfer table");
+        }
+        setSelectedTableId(target.id);
+        setTableNumber(target.tableNumber);
+        setTableSection(target.section || "Main Dining");
+        setShowChangeTableModal(false);
+        await loadActiveTableOrder(target.id, target.tableNumber);
+        alert(`✓ Table shifted to Table ${target.tableNumber}!`);
+      } catch (err: any) {
+        alert(err.message || "Failed to transfer table");
+      } finally {
+        setChangingTable(false);
+      }
+      return;
+    }
+
+    // Switch Cashier view directly to the chosen table
+    setSelectedTableId(target.id);
+    setTableNumber(target.tableNumber);
+    setTableSection(target.section || "Main Dining");
+    setShowChangeTableModal(false);
+    await loadActiveTableOrder(target.id, target.tableNumber);
   };
 
   // Quick Calculator Popup
@@ -935,14 +1004,17 @@ export default function PosBillingView({
     }
   };
 
-  const loadActiveTableOrder = async () => {
-    if (!initialTableId && !initialTable) return;
+  const loadActiveTableOrder = async (overrideTableId?: string, overrideTableNumber?: string) => {
+    const targetId = overrideTableId ?? selectedTableId;
+    const targetNum = overrideTableNumber ?? initialTable;
+    if (!targetId && !targetNum) return;
     try {
       const res = await authedFetch("/tables");
       if (res.ok) {
         const allTables = await res.json();
-        const matched = allTables.find((t: any) => t.id === initialTableId || t.tableNumber === initialTable);
+        const matched = allTables.find((t: any) => (targetId && t.id === targetId) || (targetNum && t.tableNumber === targetNum));
         if (matched) {
+          setSelectedTableId(matched.id);
           setTableNumber(matched.tableNumber);
           setTableSection(matched.section || "Main Dining");
           setTableKitchenStage(matched.kitchenStage || null);
@@ -1093,8 +1165,8 @@ export default function PosBillingView({
           body: JSON.stringify({ toStatus: "SERVED" }),
         });
       }
-      if (initialTableId) {
-        await authedFetch(`/tables/${initialTableId}/serve`, { method: "POST" }).catch(() => {});
+      if (selectedTableId) {
+        await authedFetch(`/tables/${selectedTableId}/serve`, { method: "POST" }).catch(() => {});
       }
       await loadActiveTableOrder();
     } catch (e) {
@@ -1123,9 +1195,9 @@ export default function PosBillingView({
   };
 
   const handleVacateTable = async () => {
-    if (!initialTableId) return;
+    if (!selectedTableId) return;
     try {
-      const res = await authedFetch(`/tables/${initialTableId}/vacant`, {
+      const res = await authedFetch(`/tables/${selectedTableId}/vacant`, {
         method: "POST",
       });
       if (res.ok) {
@@ -1313,7 +1385,7 @@ export default function PosBillingView({
         // Create new order with KOT or Advance Booking
         const isAdvance = Boolean(advanceOrderDetails);
         const resolvedOrderMode =
-          orderMode === "DINE_IN" && (!tableNumber || tableNumber === "Direct" || tableNumber === "Select Table" || !initialTableId)
+          orderMode === "DINE_IN" && (!tableNumber || tableNumber === "Direct" || tableNumber === "Select Table" || !selectedTableId)
             ? "PICKUP"
             : orderMode;
         const payload = {
@@ -1322,7 +1394,7 @@ export default function PosBillingView({
           channel: orderMode === "DINE_IN" ? "DINE_IN" : priceChannel,
           externalOrderId: channelOrderRef.trim() || undefined,
           tableNumber,
-          diningTableId: initialTableId || undefined,
+          diningTableId: selectedTableId || undefined,
           covers: coversCount,
           waiterName,
           notes: [orderComment, advanceOrderDetails?.notes].filter(Boolean).join(" | ") || undefined,
@@ -1487,7 +1559,7 @@ export default function PosBillingView({
       } else {
         // Create and settle new order
         const resolvedOrderMode =
-          orderMode === "DINE_IN" && (!tableNumber || tableNumber === "Direct" || tableNumber === "Select Table" || !initialTableId)
+          orderMode === "DINE_IN" && (!tableNumber || tableNumber === "Direct" || tableNumber === "Select Table" || !selectedTableId)
             ? "PICKUP"
             : orderMode;
         const payload = {
@@ -1496,7 +1568,7 @@ export default function PosBillingView({
           channel: orderMode === "DINE_IN" ? "DINE_IN" : priceChannel,
           externalOrderId: channelOrderRef.trim() || undefined,
           tableNumber,
-          diningTableId: initialTableId || undefined,
+          diningTableId: selectedTableId || undefined,
           covers: coversCount,
           waiterName,
           notes: orderComment || undefined,
@@ -1923,8 +1995,23 @@ export default function PosBillingView({
             <div className="cart-sub-bar-right">
               {orderMode === "DINE_IN" ? (
                 <div className="table-badge-group">
-                  <span className="table-tag-icon">T</span>
-                  <span className="table-name-label">{tableNumber}</span>
+                  <button
+                    type="button"
+                    onClick={handleOpenChangeTableModal}
+                    title="Change / Switch / Transfer Table"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      background: "transparent",
+                      border: "none",
+                      padding: 0,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <span className="table-tag-icon">T</span>
+                    <span className="table-name-label">{tableNumber} ⇄</span>
+                  </button>
                   <div className="covers-counter" title="Guest Covers">
                     <span>👤</span>
                     <input
@@ -4181,6 +4268,136 @@ export default function PosBillingView({
               >
                 {movingItem ? "Moving..." : "Confirm Move"}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cashier Change / Switch / Transfer Table Modal */}
+      {showChangeTableModal && (
+        <div className="modal-backdrop" onClick={() => !changingTable && setShowChangeTableModal(false)}>
+          <div
+            className="modal-dialog"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "94%",
+              maxWidth: "560px",
+              padding: "20px",
+              background: "#ffffff",
+              color: "#0f172a",
+              borderRadius: "14px",
+              border: "1px solid #cbd5e1",
+              boxShadow: "0 20px 50px rgba(0,0,0,0.35)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800 }}>
+                  🪑 Change Table (Current: {tableNumber})
+                </h3>
+                <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "2px" }}>
+                  {activeOrder?.id
+                    ? "Transfer active running order to another table or switch your billing view."
+                    : "Select a table from the floor to bill or open."}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowChangeTableModal(false)}
+                style={{ border: "1px solid #cbd5e1", background: "#f8fafc", borderRadius: "6px", padding: "4px 10px", fontWeight: 700, cursor: "pointer" }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {activeOrder?.id && selectedTableId && (
+              <div style={{ display: "flex", gap: "8px", marginBottom: "12px" }}>
+                <button
+                  type="button"
+                  onClick={() => setChangeTableAction("TRANSFER")}
+                  style={{
+                    flex: 1,
+                    padding: "8px 10px",
+                    borderRadius: "8px",
+                    border: changeTableAction === "TRANSFER" ? "2px solid #2563eb" : "1px solid #cbd5e1",
+                    background: changeTableAction === "TRANSFER" ? "#eff6ff" : "#f8fafc",
+                    color: changeTableAction === "TRANSFER" ? "#1d4ed8" : "#334155",
+                    fontWeight: 700,
+                    fontSize: "0.78rem",
+                    cursor: "pointer",
+                  }}
+                >
+                  ⇄ Transfer Running Order
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChangeTableAction("SWITCH")}
+                  style={{
+                    flex: 1,
+                    padding: "8px 10px",
+                    borderRadius: "8px",
+                    border: changeTableAction === "SWITCH" ? "2px solid #2563eb" : "1px solid #cbd5e1",
+                    background: changeTableAction === "SWITCH" ? "#eff6ff" : "#f8fafc",
+                    color: changeTableAction === "SWITCH" ? "#1d4ed8" : "#334155",
+                    fontWeight: 700,
+                    fontSize: "0.78rem",
+                    cursor: "pointer",
+                  }}
+                >
+                  👁️ Switch POS Table View
+                </button>
+              </div>
+            )}
+
+            {changeTableAction === "TRANSFER" && activeOrder?.id && selectedTableId && (
+              <div style={{ marginBottom: "12px" }}>
+                <label style={{ fontSize: "0.76rem", fontWeight: 700, color: "#334155", display: "block", marginBottom: "4px" }}>
+                  Transfer Reason:
+                </label>
+                <select
+                  value={changeTableReason}
+                  onChange={(e) => setChangeTableReason(e.target.value)}
+                  style={{ width: "100%", padding: "8px 10px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#f8fafc", fontSize: "0.82rem", fontWeight: 600 }}
+                >
+                  <option value="Customer Shifted Table">Customer Shifted Table</option>
+                  <option value="Merged with Another Table">Merged with Another Table</option>
+                  <option value="Order Punched on Wrong Table">Order Punched on Wrong Table</option>
+                  <option value="Guest Seating / AC Preference">Guest Seating / AC Preference</option>
+                </select>
+              </div>
+            )}
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(110px, 1fr))", gap: "8px", maxHeight: "300px", overflowY: "auto" }}>
+              {allFloorTables.map((t) => {
+                const isCurrent = t.id === selectedTableId;
+                const isOccupied = String(t.status || "").toUpperCase() !== "VACANT";
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    disabled={changingTable || isCurrent}
+                    onClick={() => handleSelectFloorTable(t)}
+                    style={{
+                      padding: "10px 8px",
+                      borderRadius: "8px",
+                      border: isCurrent
+                        ? "2px solid #2563eb"
+                        : isOccupied
+                        ? "1px solid #f59e0b"
+                        : "1px solid #16a34a",
+                      background: isCurrent ? "#eff6ff" : isOccupied ? "#fffbeb" : "#f0fdf4",
+                      color: "#0f172a",
+                      cursor: isCurrent ? "default" : "pointer",
+                      textAlign: "center",
+                    }}
+                  >
+                    <div style={{ fontWeight: 800, fontSize: "0.88rem" }}>Table {t.tableNumber}</div>
+                    <div style={{ fontSize: "0.68rem", color: "#64748b", marginTop: "2px" }}>
+                      {isCurrent ? "Current" : t.status || "VACANT"}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
