@@ -1435,34 +1435,31 @@ export default function PosBillingView({
         setAdvanceOrderDetails(null);
       } else {
         posAudio.playKotDispatched();
-        const kotModeLabel =
-          orderMode === "DINE_IN"
-            ? "DINE IN"
-            : priceChannel === "SWIGGY"
-            ? "SWIGGY"
-            : priceChannel === "ZOMATO"
-            ? "ZOMATO"
-            : orderMode === "DELIVERY"
-            ? "DELIVERY"
-            : "TAKE AWAY";
-        printThermalKot({
-          ticketNumber: orderNum,
-          outletName,
-          orderType: kotModeLabel,
-          tableOrTag:
-            orderMode === "DINE_IN" && tableNumber && tableNumber !== "Select Table"
-              ? `Table ${tableNumber}`
-              : channelOrderRef.trim() || "Direct",
-          stationOrCaptainLabel: "Biller",
-          stationOrCaptainValue: currentUser?.name || waiterName || "biller",
-          createdAt: new Date().toISOString(),
-          items: cart.map((c) => ({
-            name: c.item.name,
-            quantity: c.quantity,
-            notes: c.notes || undefined,
-          })),
-          baseFontPx: receiptFontSize,
-        });
+        if (orderMode !== "DINE_IN") {
+          const kotModeLabel =
+            priceChannel === "SWIGGY"
+              ? "SWIGGY"
+              : priceChannel === "ZOMATO"
+              ? "ZOMATO"
+              : orderMode === "DELIVERY"
+              ? "DELIVERY"
+              : "TAKE AWAY";
+          printThermalKot({
+            ticketNumber: orderNum,
+            outletName,
+            orderType: kotModeLabel,
+            tableOrTag: channelOrderRef.trim() || "Direct",
+            stationOrCaptainLabel: "Biller",
+            stationOrCaptainValue: currentUser?.name || waiterName || "biller",
+            createdAt: new Date().toISOString(),
+            items: cart.map((c) => ({
+              name: c.item.name,
+              quantity: c.quantity,
+              notes: c.notes || undefined,
+            })),
+            baseFontPx: receiptFontSize,
+          });
+        }
         setKotFeedback({
           orderNumber: orderNum,
           items: dispatchedList,
@@ -2984,6 +2981,8 @@ export default function PosBillingView({
                   ? "Processing..."
                   : advanceOrderDetails
                   ? "📅 Book Advance Order"
+                  : orderMode === "DINE_IN"
+                  ? "Send KOT (TV)"
                   : "KOT & Print"}
               </button>
             </div>
