@@ -4,6 +4,7 @@ import Link from "next/link";
 import { authedFetch, useAuthGuard, logout } from "../lib/auth";
 import { useKapmetaSocket } from "../lib/useKapmetaSocket";
 import { posAudio } from "../lib/posAudio";
+import { printThermalReceipt, getSavedReceiptFontSize } from "../lib/posPrint";
 import CaptainNavDrawer from "../components/CaptainNavDrawer";
 import UnsuccessfulKotModal from "../components/UnsuccessfulKotModal";
 import LanServerDiscoveryModal from "../components/LanServerDiscoveryModal";
@@ -1498,16 +1499,8 @@ export default function WaiterDashboard() {
     }
   };
 
-  // Bill & payment
+  // Bill & payment (any captain/waiter can open & print bill even for Cashier or another Waiter's table)
   const openBill = async (table: DiningTable) => {
-    // Waiter isolation: a captain can only take bills for tables they own
-    const tableWaiterId = table.currentOrder?.waiterId || table.waiterId;
-    if (tableWaiterId && me?.userId && tableWaiterId !== me.userId) {
-      const captainName = table.currentOrder?.waiterName || table.waiterName || "another captain";
-      showPickupNotification(`⚠️ Table ${table.tableNumber} is assigned to Captain ${captainName}. You can only take bills for your own tables.`);
-      return;
-    }
-
     const hasPendingKots = myKots.some((kot) => {
       const matchTable = kot.tableNumber && table.tableNumber &&
         kot.tableNumber.trim().toLowerCase() === table.tableNumber.trim().toLowerCase();
@@ -2734,30 +2727,22 @@ export default function WaiterDashboard() {
                                     {isOtherWaitersTable ? "🔒 Transfer" : "Transfer"}
                                   </button>
                                   <button
-                                    onClick={() => {
-                                      if (isOtherWaitersTable) {
-                                        showPickupNotification(`⚠️ Table ${table.tableNumber} is assigned to Captain ${orderWaiterName || "another captain"}. You cannot take their bill.`);
-                                        return;
-                                      }
-                                      openBill(table);
-                                    }}
-                                    disabled={!isAllServed || isOtherWaitersTable}
+                                    onClick={() => openBill(table)}
+                                    disabled={!isAllServed}
                                     title={
-                                      isOtherWaitersTable
-                                        ? `Assigned to Captain ${orderWaiterName || "another captain"}. You cannot bill this table.`
-                                        : !isAllServed
+                                      !isAllServed
                                         ? "Food is still being prepared in kitchen. Must be served before billing."
-                                        : "Open & Settle Bill"
+                                        : isOtherWaitersTable
+                                        ? `Print Bill (${orderWaiterName || "Captain"})`
+                                        : "Open, Print & Settle Bill"
                                     }
                                     className={`rounded-xl py-2 px-1 text-[11px] sm:text-xs font-bold transition-all active:scale-95 text-center ${
-                                      isOtherWaitersTable
-                                        ? "bg-[#182232]/40 text-slate-500 border border-slate-700/30 cursor-not-allowed opacity-60"
-                                        : !isAllServed
+                                      !isAllServed
                                         ? "bg-[#182232]/80 text-slate-500 cursor-not-allowed border border-slate-700/50"
                                         : "bg-[#0070f3] hover:bg-blue-500 text-white shadow-md shadow-blue-500/20"
                                     }`}
                                   >
-                                    {isOtherWaitersTable ? "🔒 Bill" : "Bill"}
+                                    {isOtherWaitersTable ? "🖨️ Bill" : "Bill"}
                                   </button>
                                   <button
                                     onClick={() => {
@@ -2786,26 +2771,15 @@ export default function WaiterDashboard() {
                             )}
                             {table.status === "BILLING" && (
                               <button
-                                onClick={() => {
-                                  if (isOtherWaitersTable) {
-                                    showPickupNotification(`⚠️ Table ${table.tableNumber} is assigned to Captain ${orderWaiterName || "another captain"}. You cannot settle their bill.`);
-                                    return;
-                                  }
-                                  openBill(table);
-                                }}
-                                disabled={isOtherWaitersTable}
+                                onClick={() => openBill(table)}
                                 title={
                                   isOtherWaitersTable
-                                    ? `Assigned to Captain ${orderWaiterName || "another captain"}. You cannot settle this bill.`
+                                    ? `Print Bill (${orderWaiterName || "Captain"})`
                                     : "Pay & Vacate"
                                 }
-                                className={`w-full rounded-xl py-2.5 text-sm font-bold transition-all shadow active:scale-95 ${
-                                  isOtherWaitersTable
-                                    ? "bg-[#182232]/40 text-slate-500 border border-slate-700/30 cursor-not-allowed opacity-60"
-                                    : "bg-[#4f46e5] hover:bg-[#4338ca] text-white shadow-indigo-600/20"
-                                }`}
+                                className="w-full rounded-xl py-2.5 text-sm font-bold transition-all shadow active:scale-95 bg-[#4f46e5] hover:bg-[#4338ca] text-white shadow-indigo-600/20"
                               >
-                                {isOtherWaitersTable ? `🔒 Bill (${orderWaiterName || "Captain"})` : "Pay & Vacate"}
+                                {isOtherWaitersTable ? `🖨️ Print Bill (${orderWaiterName || "Captain"})` : "Pay & Vacate"}
                               </button>
                             )}
                             {table.status === "DIRTY" && (
@@ -3471,7 +3445,59 @@ export default function WaiterDashboard() {
                   </div>
                 )}
 
-                {Number(bill.dueMinor) > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const subNum = Number(bill.subtotalMinor || 0);
+                    const discNum = Number(bill.discountTotalMinor || 0);
+                    const taxNum = Number(bill.taxTotalMinor || 0);
+                    const grandNum = Number(bill.grandTotalMinor || 0);
+                    const roundOffNum = grandNum - (Math.max(0, subNum - discNum) + taxNum);
+                    printThermalReceipt({
+                      orderNumber: bill.orderNumber,
+                      statusHeader: Number(bill.dueMinor || 0) <= 0 ? "PAID" : "BILL",
+                      outletName: me?.outlet?.name || "KAPMETA POS",
+                      outletAddress: me?.outlet?.address || undefined,
+                      outletGstin: me?.outlet?.taxNumber || undefined,
+                      fssaiNumber: me?.outlet?.fssaiNumber || undefined,
+                      tableNumber: billTable.tableNumber,
+                      orderType: "Dine In",
+                      orderChannel: "Dine In",
+                      cashierName: billTable.currentOrder?.waiterName || billTable.waiterName || me?.name || "biller",
+                      coversCount: billTable.capacity || undefined,
+                      createdAt: new Date().toISOString(),
+                      items: (bill.items || []).map((it) => ({
+                        name: it.name,
+                        qty: Number(it.quantity || 1),
+                        unitPriceMinor: Number(it.unitPriceMinor || 0),
+                        priceMinor: Number(it.subtotalMinor || 0),
+                      })),
+                      totalSubtotalMinor: subNum,
+                      discountMinor: discNum,
+                      cgstMinor: Math.floor(taxNum / 2),
+                      sgstMinor: Math.ceil(taxNum / 2),
+                      roundOffMinor: roundOffNum,
+                      grandTotalMinor: grandNum,
+                      paymentMethod: Number(bill.dueMinor || 0) <= 0 ? paymentMethod : "Pending",
+                      baseFontPx: getSavedReceiptFontSize(16),
+                    });
+                  }}
+                  className="w-full rounded-xl py-2.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-md transition-all"
+                >
+                  🖨️ Print Bill
+                </button>
+
+                {Number(bill.dueMinor) > 0 ? (() => {
+                  const billOwnerId = billTable.currentOrder?.waiterId || billTable.waiterId;
+                  const isOtherBillOwner = !isManagerOrAdmin && Boolean(billOwnerId && me?.userId && billOwnerId !== me.userId);
+                  if (isOtherBillOwner) {
+                    return (
+                      <div className="bg-amber-950/40 border border-amber-800/40 rounded-lg p-2.5 text-center text-[11px] text-amber-300 font-semibold">
+                        Print Only — Assigned to {billTable.currentOrder?.waiterName || billTable.waiterName || "another captain / cashier"}
+                      </div>
+                    );
+                  }
+                  return (
                   <>
                     <div className="flex gap-1.5">
                       {(["CASH", "CARD", "UPI", "DUE", "OTHER"] as const).map((m) => (
@@ -3523,7 +3549,8 @@ export default function WaiterDashboard() {
                         : "Take Payment (Full Order)"}
                     </button>
                   </>
-                ) : (
+                  );
+                })() : (
                   <p className="text-center text-emerald-400 text-xs font-semibold py-2">Fully Paid — table cleared</p>
                 )}
               </div>

@@ -1068,15 +1068,10 @@ async function assertWaiterBillAccess(
   }
 }
 
-// GET /orders/:id/bill - Get bill summary
+// GET /orders/:id/bill - Get bill summary (any authenticated staff in outlet can view/print bill)
 ordersRouter.get("/orders/:id/bill", requireAuth, async (req: AuthedRequest, res) => {
   try {
     const outletId = req.auth!.outletId;
-
-    const access = await assertWaiterBillAccess(req, req.params.id, outletId);
-    if (!access.allowed) {
-      return res.status(403).json({ error: "TABLE_OWNED_BY_ANOTHER_WAITER", message: access.error });
-    }
 
     const bill = await orderRepo.getBill(outletId, req.params.id);
     if (!bill) {
