@@ -285,8 +285,11 @@ export default function PosBillingView({
       channelOrderRef: bill.channelOrderRef,
       cashierName: bill.cashierName || currentUser?.name || "biller",
       tokenNumber: bill.tokenNumber,
+      coversCount: bill.coversCount,
+      deliveryOtp: bill.deliveryOtp,
       customerName: bill.customerName,
       customerPhone: bill.customerPhone,
+      customerAddress: bill.customerAddress,
       createdAt: bill.createdAt || new Date().toISOString(),
       items: (bill.items || []).map((it: any) => ({
         name: it.name,
@@ -1519,6 +1522,8 @@ export default function PosBillingView({
         channelOrderRef: channelOrderRef.trim() || activeOrder?.externalOrderId || null,
         cashierName: currentUser?.name || "biller",
         tokenNumber: tableKots[0]?.ticketNumber || null,
+        coversCount: orderMode === "DINE_IN" ? coversCount : undefined,
+        deliveryOtp: activeOrder?.customerOtp || null,
         paymentMethod,
         totalSubtotalMinor,
         discountMinor,
@@ -1533,6 +1538,7 @@ export default function PosBillingView({
         changeDue: typeof cashTendered === "number" ? changeDueRupees : undefined,
         customerName: customerName || selectedCustomer?.name,
         customerPhone: customerMobile || selectedCustomer?.phone,
+        customerAddress: [customerAddress, customerLocality].filter(Boolean).join(", ") || undefined,
         items: allDisplayItems,
         createdAt: new Date().toISOString(),
       });
@@ -2960,6 +2966,23 @@ export default function PosBillingView({
               const { dateStr, timeStr } = formatReceiptDateParts(receiptModal.createdAt);
               const subFont = Math.max(11, receiptFontSize - 2);
               const totalFont = receiptFontSize + 4;
+              const channelStr = (receiptModal.orderChannel || "").trim();
+              const isSwiggy = /^swiggy$/i.test(channelStr);
+              const isZomato = /^zomato$/i.test(channelStr);
+              const isDineIn =
+                /^dine[\s_-]?in$/i.test(channelStr) ||
+                (!isSwiggy && !isZomato && !/delivery|pick\s*up/i.test(channelStr));
+              const cleanTable =
+                receiptModal.tableNumber &&
+                receiptModal.tableNumber !== "Select Table" &&
+                receiptModal.tableNumber !== "Direct"
+                  ? receiptModal.tableNumber
+                  : "";
+              const orderTypeDisplay = isDineIn
+                ? cleanTable
+                  ? `Dine In: ${cleanTable}`
+                  : "Dine In"
+                : receiptModal.orderTypeLabel || channelStr || "Delivery";
               const channelHeading = formatOrderChannelLine(
                 receiptModal.orderChannel,
                 receiptModal.channelOrderRef,
@@ -2976,8 +2999,8 @@ export default function PosBillingView({
               return (
                 <div className="receipt-paper" style={{ fontSize: `${receiptFontSize}px` }}>
                   <div className="receipt-header">
-                    <div style={{ fontSize: `${subFont}px`, fontWeight: 900, letterSpacing: "1px" }}>PAID</div>
-                    <h3 style={{ margin: "2px 0 0", fontWeight: 900, fontSize: `${receiptFontSize + 3}px` }}>
+                    <div style={{ fontSize: `${subFont}px`, fontWeight: 800, letterSpacing: "0.5px" }}>PAID</div>
+                    <h3 style={{ margin: "2px 0 0", fontWeight: 900, fontSize: `${receiptFontSize + 2}px` }}>
                       {(receiptModal.outletName || outletName || "KAPMETA POS").toUpperCase()}
                     </h3>
                     {(receiptModal.outletAddress || outletAddress) && (
@@ -2986,17 +3009,27 @@ export default function PosBillingView({
                       </div>
                     )}
                     {(receiptModal.outletGstin || outletGstin) && (
-                      <div style={{ fontSize: `${subFont}px`, fontWeight: 700, marginTop: "2px" }}>
+                      <div style={{ fontSize: `${subFont}px`, fontWeight: 600, marginTop: "2px" }}>
                         GSTIN : {receiptModal.outletGstin || outletGstin}
                       </div>
                     )}
                   </div>
 
                   <div style={{ borderTop: "1px solid #0f172a", margin: "6px 0" }} />
-                  <div style={{ fontSize: `${receiptFontSize}px`, fontWeight: 900 }}>{channelHeading}</div>
-                  {receiptModal.customerName && (
-                    <div style={{ fontSize: `${subFont}px`, fontWeight: 700, marginTop: "2px" }}>
-                      Name: {receiptModal.customerName} {receiptModal.customerPhone ? `(${receiptModal.customerPhone})` : ""}
+                  {!isDineIn && (
+                    <div style={{ fontSize: `${receiptFontSize}px`, fontWeight: 800 }}>{channelHeading}</div>
+                  )}
+                  {receiptModal.deliveryOtp && (
+                    <div style={{ textAlign: "center", fontSize: `${subFont}px`, fontWeight: 800 }}>
+                      OTP: {receiptModal.deliveryOtp}
+                    </div>
+                  )}
+                  <div style={{ fontSize: `${subFont}px`, fontWeight: 600, marginTop: "2px" }}>
+                    Name: {receiptModal.customerName || ""} {receiptModal.customerPhone ? `(${receiptModal.customerPhone})` : ""}
+                  </div>
+                  {receiptModal.customerAddress && (
+                    <div style={{ fontSize: `${subFont}px`, marginTop: "1px" }}>
+                      Adr: {receiptModal.customerAddress}
                     </div>
                   )}
 
@@ -3006,17 +3039,20 @@ export default function PosBillingView({
                       Date: {dateStr}
                       {timeStr ? <><br />{timeStr}</> : null}
                     </span>
-                    <span style={{ fontWeight: 900 }}>
-                      {receiptModal.orderTypeLabel || receiptModal.orderChannel || "Dine In"}
-                    </span>
+                    <span style={{ fontWeight: 800 }}>{orderTypeDisplay}</span>
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, marginTop: "3px" }}>
                     <span>Cashier: {receiptModal.cashierName || currentUser?.name || "biller"}</span>
                     <span>Bill No.: <strong>{receiptModal.orderNumber}</strong></span>
                   </div>
-                  {receiptModal.tokenNumber && (
-                    <div style={{ fontSize: `${receiptFontSize}px`, fontWeight: 900, marginTop: "2px" }}>
-                      Token No.: {receiptModal.tokenNumber}
+                  {(receiptModal.tokenNumber || (isDineIn && receiptModal.coversCount)) && (
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, marginTop: "2px" }}>
+                      <span>
+                        {receiptModal.tokenNumber ? (
+                          <strong style={{ fontSize: `${receiptFontSize}px` }}>Token No.: {receiptModal.tokenNumber}</strong>
+                        ) : null}
+                      </span>
+                      <span>{isDineIn && receiptModal.coversCount ? `Persons: ${receiptModal.coversCount}` : ""}</span>
                     </div>
                   )}
 
@@ -3037,10 +3073,10 @@ export default function PosBillingView({
                         const unitMinor = it.unitPrice !== undefined ? Number(it.unitPrice) : Math.round(lineMinor / qty);
                         return (
                           <tr key={idx}>
-                            <td style={{ padding: "4px 4px 4px 0", fontSize: `${receiptFontSize}px`, fontWeight: 700, verticalAlign: "top" }}>{it.name}</td>
-                            <td style={{ padding: "4px", fontSize: `${receiptFontSize}px`, fontWeight: 700, textAlign: "center", verticalAlign: "top" }}>{qty}</td>
-                            <td style={{ padding: "4px", fontSize: `${receiptFontSize}px`, fontWeight: 700, textAlign: "right", whiteSpace: "nowrap", verticalAlign: "top" }}>{(unitMinor / 100).toFixed(2)}</td>
-                            <td style={{ padding: "4px 0 4px 4px", fontSize: `${receiptFontSize}px`, fontWeight: 700, textAlign: "right", whiteSpace: "nowrap", verticalAlign: "top" }}>{(lineMinor / 100).toFixed(2)}</td>
+                            <td style={{ padding: "4px 4px 4px 0", fontSize: `${receiptFontSize}px`, fontWeight: 600, verticalAlign: "top" }}>{it.name}</td>
+                            <td style={{ padding: "4px", fontSize: `${receiptFontSize}px`, fontWeight: 600, textAlign: "center", verticalAlign: "top" }}>{qty}</td>
+                            <td style={{ padding: "4px", fontSize: `${receiptFontSize}px`, fontWeight: 600, textAlign: "right", whiteSpace: "nowrap", verticalAlign: "top" }}>{(unitMinor / 100).toFixed(2)}</td>
+                            <td style={{ padding: "4px 0 4px 4px", fontSize: `${receiptFontSize}px`, fontWeight: 600, textAlign: "right", whiteSpace: "nowrap", verticalAlign: "top" }}>{(lineMinor / 100).toFixed(2)}</td>
                           </tr>
                         );
                       })}
@@ -3048,23 +3084,29 @@ export default function PosBillingView({
                   </table>
 
                   <div style={{ borderTop: "1px solid #0f172a", margin: "6px 0" }} />
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${receiptFontSize}px`, fontWeight: 700 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${receiptFontSize}px`, fontWeight: 600 }}>
                     <span>Total Qty: {totalQty}</span>
                     <span>Sub Total &nbsp; {(receiptModal.totalSubtotalMinor / 100).toFixed(2)}</span>
                   </div>
                   {receiptModal.discountMinor > 0 && (
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, fontWeight: 700 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, fontWeight: 600 }}>
                       <span>Discount ({receiptModal.discountReason || "Courtesy"})</span>
                       <span>-{(receiptModal.discountMinor / 100).toFixed(2)}</span>
                     </div>
                   )}
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, marginTop: "2px" }}>
                     <span />
-                    <span>SGST 2.5% &nbsp;&nbsp; {((receiptModal.sgstMinor ?? receiptModal.taxMinor / 2) / 100).toFixed(2)}</span>
+                    <span>
+                      {isDineIn ? "CGST 2.5%" : "SGST 2.5%"} &nbsp;&nbsp;{" "}
+                      {(((isDineIn ? receiptModal.cgstMinor : receiptModal.sgstMinor) ?? receiptModal.taxMinor / 2) / 100).toFixed(2)}
+                    </span>
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px` }}>
                     <span />
-                    <span>CGST 2.5% &nbsp;&nbsp; {((receiptModal.cgstMinor ?? receiptModal.taxMinor / 2) / 100).toFixed(2)}</span>
+                    <span>
+                      {isDineIn ? "SGST 2.5%" : "CGST 2.5%"} &nbsp;&nbsp;{" "}
+                      {(((isDineIn ? receiptModal.sgstMinor : receiptModal.cgstMinor) ?? receiptModal.taxMinor / 2) / 100).toFixed(2)}
+                    </span>
                   </div>
 
                   <div style={{ borderTop: "1px solid #0f172a", margin: "6px 0" }} />
@@ -3077,25 +3119,35 @@ export default function PosBillingView({
                     <span>Grand Total &nbsp; ₹{(receiptModal.grandTotalMinor / 100).toFixed(2)}</span>
                   </div>
 
-                  <div style={{ borderTop: "1px solid #0f172a", margin: "6px 0" }} />
-                  <div style={{ fontSize: `${subFont}px`, fontWeight: 700 }}>
-                    Paid via {receiptModal.paymentMethod}{channelBadge}
-                  </div>
+                  {!isDineIn && (
+                    <div style={{ fontSize: `${subFont}px`, fontWeight: 600, marginTop: "4px" }}>
+                      Paid via {receiptModal.paymentMethod}{channelBadge}
+                    </div>
+                  )}
                   {receiptModal.cashTendered !== undefined && (
                     <>
                       <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, marginTop: "2px" }}>
                         <span>Cash Tendered:</span>
                         <span>₹{receiptModal.cashTendered.toFixed(2)}</span>
                       </div>
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, fontWeight: 700 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, fontWeight: 600 }}>
                         <span>Change Returned:</span>
                         <span>₹{(receiptModal.changeDue || 0).toFixed(2)}</span>
                       </div>
                     </>
                   )}
 
-                  <div style={{ borderTop: "1px dashed #0f172a", margin: "8px 0 6px" }} />
-                  <div className="receipt-footer" style={{ textAlign: "center", fontSize: `${subFont}px`, fontWeight: 700 }}>
+                  {(isSwiggy || isZomato) && (
+                    <>
+                      <div style={{ borderTop: "1px solid #0f172a", margin: "6px 0" }} />
+                      <div style={{ fontSize: `${subFont}px`, fontWeight: 700 }}>
+                        Tax to be paid under section 9(5) by Eco
+                      </div>
+                    </>
+                  )}
+
+                  <div style={{ borderTop: "1px solid #0f172a", margin: "8px 0 6px" }} />
+                  <div className="receipt-footer" style={{ textAlign: "center", fontSize: `${subFont}px`, fontWeight: 600 }}>
                     {(receiptModal.fssaiNumber || outletFssai) && (
                       <div>FSSAI Lic No. {receiptModal.fssaiNumber || outletFssai}</div>
                     )}
@@ -5629,7 +5681,8 @@ export default function PosBillingView({
           margin: 14px;
           border: 1px dashed #64748b;
           box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-          font-family: 'Courier New', Courier, monospace;
+          font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+          font-variant-numeric: tabular-nums;
         }
         .receipt-header {
           text-align: center;

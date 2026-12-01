@@ -25,8 +25,11 @@ export interface ThermalReceiptPayload {
   channelOrderRef?: string | null;
   cashierName?: string | null;
   tokenNumber?: string | null;
+  coversCount?: number | null;
+  deliveryOtp?: string | null;
   customerName?: string | null;
   customerPhone?: string | null;
+  customerAddress?: string | null;
   createdAt: string;
   items: ThermalReceiptItem[];
   totalSubtotalMinor: number;
@@ -213,13 +216,20 @@ export function printHtmlDocument(html: string): void {
 
 export function buildThermalReceiptHtml(bill: ThermalReceiptPayload): string {
   const baseFontPx = Math.max(12, Math.min(22, Number(bill.baseFontPx || 16)));
-  const headerPx = baseFontPx + 3;
+  const headerPx = baseFontPx + 2;
   const totalPx = baseFontPx + 4;
   const subPx = Math.max(11, baseFontPx - 2);
 
   const { dateStr, timeStr } = formatReceiptDateParts(bill.createdAt);
+  const channelStr = (bill.orderChannel || "").trim();
+  const isSwiggy = /^swiggy$/i.test(channelStr);
+  const isZomato = /^zomato$/i.test(channelStr);
+  const isDineIn = /^dine[\s_-]?in$/i.test(channelStr) || (!isSwiggy && !isZomato && !/delivery|pick\s*up/i.test(channelStr));
   const channelLine = formatOrderChannelLine(bill.orderChannel, bill.channelOrderRef, bill.tableNumber);
-  const orderTypeDisplay = bill.orderType || bill.orderChannel || "Dine In";
+  const cleanTable = bill.tableNumber && bill.tableNumber !== "Select Table" && bill.tableNumber !== "Direct" ? bill.tableNumber : "";
+  const orderTypeDisplay = isDineIn
+    ? (cleanTable ? `Dine In: ${cleanTable}` : "Dine In")
+    : (bill.orderType || channelStr || "Delivery");
   const totalQty = (bill.items || []).reduce((sum, it) => sum + Number(it.qty || 1), 0);
   const roundOffMinor = Number(bill.roundOffMinor ?? 0);
   const channelBadge = bill.orderChannel ? ` [${bill.orderChannel}]` : "";
@@ -232,10 +242,10 @@ export function buildThermalReceiptHtml(bill: ThermalReceiptPayload): string {
         it.unitPriceMinor !== undefined ? Number(it.unitPriceMinor) : Math.round(lineTotal / qty);
       return `
       <tr>
-        <td style="padding: 4px 4px 4px 0; font-size: ${baseFontPx}px; font-weight: 700; vertical-align: top;">${escapeHtml(it.name)}</td>
-        <td style="padding: 4px 4px; font-size: ${baseFontPx}px; font-weight: 700; text-align: center; vertical-align: top;">${qty}</td>
-        <td style="padding: 4px 4px; font-size: ${baseFontPx}px; font-weight: 700; text-align: right; white-space: nowrap; vertical-align: top;">${formatPlainAmount(unitMinor)}</td>
-        <td style="padding: 4px 0 4px 4px; font-size: ${baseFontPx}px; font-weight: 700; text-align: right; white-space: nowrap; vertical-align: top;">${formatPlainAmount(lineTotal)}</td>
+        <td style="padding: 4px 4px 4px 0; font-size: ${baseFontPx}px; font-weight: 600; vertical-align: top;">${escapeHtml(it.name)}</td>
+        <td style="padding: 4px 4px; font-size: ${baseFontPx}px; font-weight: 600; text-align: center; vertical-align: top;">${qty}</td>
+        <td style="padding: 4px 4px; font-size: ${baseFontPx}px; font-weight: 600; text-align: right; white-space: nowrap; vertical-align: top;">${formatPlainAmount(unitMinor)}</td>
+        <td style="padding: 4px 0 4px 4px; font-size: ${baseFontPx}px; font-weight: 600; text-align: right; white-space: nowrap; vertical-align: top;">${formatPlainAmount(lineTotal)}</td>
       </tr>`;
     })
     .join("");
@@ -253,7 +263,8 @@ export function buildThermalReceiptHtml(bill: ThermalReceiptPayload): string {
       padding: 2mm 3mm;
       width: 100%;
       max-width: 72mm;
-      font-family: 'Courier New', Courier, monospace;
+      font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+      font-variant-numeric: tabular-nums;
       font-size: ${baseFontPx}px;
       line-height: 1.35;
       color: #000 !important;
@@ -266,32 +277,39 @@ export function buildThermalReceiptHtml(bill: ThermalReceiptPayload): string {
     .dashed { border-top: 1px dashed #000; margin: 5px 0; }
     .row { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; margin: 2px 0; }
     table { width: 100%; border-collapse: collapse; }
-    th { border-bottom: 1px solid #000; padding: 3px 2px; font-size: ${subPx}px; font-weight: 900; }
+    th { border-bottom: 1px solid #000; padding: 3px 2px; font-size: ${subPx}px; font-weight: 700; }
   </style>
 </head>
 <body>
   <div class="center">
-    <div style="font-size: ${subPx}px; font-weight: 900; letter-spacing: 1px;">${escapeHtml(bill.statusHeader || "PAID")}</div>
+    <div style="font-size: ${subPx}px; font-weight: 800; letter-spacing: 0.5px;">${escapeHtml(bill.statusHeader || "PAID")}</div>
+    ${bill.subtitle ? `<div style="font-size: ${subPx}px; font-weight: 600;">${escapeHtml(bill.subtitle)}</div>` : ""}
     <div style="font-size: ${headerPx}px; font-weight: 900; margin-top: 2px;">${escapeHtml((bill.outletName || "KAPMETA POS").toUpperCase())}</div>
-    ${bill.subtitle ? `<div style="font-size: ${subPx}px; font-weight: 700;">${escapeHtml(bill.subtitle)}</div>` : ""}
     ${bill.outletAddress ? `<div style="font-size: ${subPx}px; margin-top: 1px;">${escapeHtml(bill.outletAddress)}</div>` : ""}
-    ${bill.outletGstin ? `<div style="font-size: ${subPx}px; font-weight: 700; margin-top: 1px;">GSTIN : ${escapeHtml(bill.outletGstin)}</div>` : ""}
+    ${bill.outletGstin ? `<div style="font-size: ${subPx}px; font-weight: 600; margin-top: 1px;">GSTIN : ${escapeHtml(bill.outletGstin)}</div>` : ""}
   </div>
 
   <div class="line"></div>
-  <div style="font-size: ${baseFontPx}px; font-weight: 900;">${escapeHtml(channelLine)}</div>
-  ${bill.customerName ? `<div style="font-size: ${subPx}px; font-weight: 700; margin-top: 1px;">Name: ${escapeHtml(bill.customerName)}${bill.customerPhone ? ` (${escapeHtml(bill.customerPhone)})` : ""}</div>` : ""}
+  ${!isDineIn ? `<div style="font-size: ${baseFontPx}px; font-weight: 800;">${escapeHtml(channelLine)}</div>` : ""}
+  ${bill.deliveryOtp ? `<div class="center" style="font-size: ${subPx}px; font-weight: 800;">OTP: ${escapeHtml(bill.deliveryOtp)}</div>` : ""}
+  <div style="font-size: ${subPx}px; font-weight: 600; margin-top: 1px;">Name: ${escapeHtml(bill.customerName || "")}${bill.customerPhone ? ` (${escapeHtml(bill.customerPhone)})` : ""}</div>
+  ${bill.customerAddress ? `<div style="font-size: ${subPx}px; margin-top: 1px;">Adr: ${escapeHtml(bill.customerAddress)}</div>` : ""}
 
   <div class="line"></div>
   <div class="row" style="font-size: ${subPx}px;">
     <span>Date: ${escapeHtml(dateStr)}${timeStr ? `<br/>${escapeHtml(timeStr)}` : ""}</span>
-    <span style="font-weight: 900;">${escapeHtml(orderTypeDisplay)}</span>
+    <span style="font-weight: 800;">${escapeHtml(orderTypeDisplay)}</span>
   </div>
   <div class="row" style="font-size: ${subPx}px; margin-top: 3px;">
     <span>Cashier: ${escapeHtml(bill.cashierName || "biller")}</span>
     <span>Bill No.: <strong>${escapeHtml(bill.orderNumber)}</strong></span>
   </div>
-  ${bill.tokenNumber ? `<div style="font-size: ${baseFontPx}px; font-weight: 900; margin-top: 2px;">Token No.: ${escapeHtml(bill.tokenNumber)}</div>` : ""}
+  ${(bill.tokenNumber || (isDineIn && bill.coversCount)) ? `
+    <div class="row" style="font-size: ${subPx}px; margin-top: 2px;">
+      <span>${bill.tokenNumber ? `<strong style="font-size: ${baseFontPx}px;">Token No.: ${escapeHtml(bill.tokenNumber)}</strong>` : ""}</span>
+      <span>${isDineIn && bill.coversCount ? `Persons: ${escapeHtml(bill.coversCount)}` : ""}</span>
+    </div>
+  ` : ""}
 
   <div class="line"></div>
   <table>
@@ -307,19 +325,19 @@ export function buildThermalReceiptHtml(bill: ThermalReceiptPayload): string {
   </table>
   <div class="line"></div>
 
-  <div class="row" style="font-size: ${baseFontPx}px; font-weight: 700;">
+  <div class="row" style="font-size: ${baseFontPx}px; font-weight: 600;">
     <span>Total Qty: ${totalQty}</span>
     <span>Sub Total &nbsp; ${formatPlainAmount(bill.totalSubtotalMinor)}</span>
   </div>
   ${Number(bill.packagingChargeMinor || 0) > 0 ? `<div class="row" style="font-size: ${subPx}px;"><span>Packaging Charge</span><span>${formatPlainAmount(Number(bill.packagingChargeMinor || 0))}</span></div>` : ""}
-  ${Number(bill.discountMinor || 0) > 0 ? `<div class="row" style="font-size: ${subPx}px; font-weight: 700;"><span>Discount (${escapeHtml(bill.discountReason || "Courtesy")})</span><span>-${formatPlainAmount(Number(bill.discountMinor || 0))}</span></div>` : ""}
+  ${Number(bill.discountMinor || 0) > 0 ? `<div class="row" style="font-size: ${subPx}px; font-weight: 600;"><span>Discount (${escapeHtml(bill.discountReason || "Courtesy")})</span><span>-${formatPlainAmount(Number(bill.discountMinor || 0))}</span></div>` : ""}
   <div class="row" style="font-size: ${subPx}px;">
     <span></span>
-    <span>SGST 2.5% &nbsp;&nbsp;&nbsp; ${formatPlainAmount(bill.sgstMinor)}</span>
+    <span>${isDineIn ? "CGST 2.5%" : "SGST 2.5%"} &nbsp;&nbsp;&nbsp; ${formatPlainAmount(isDineIn ? bill.cgstMinor : bill.sgstMinor)}</span>
   </div>
   <div class="row" style="font-size: ${subPx}px;">
     <span></span>
-    <span>CGST 2.5% &nbsp;&nbsp;&nbsp; ${formatPlainAmount(bill.cgstMinor)}</span>
+    <span>${isDineIn ? "SGST 2.5%" : "CGST 2.5%"} &nbsp;&nbsp;&nbsp; ${formatPlainAmount(isDineIn ? bill.sgstMinor : bill.cgstMinor)}</span>
   </div>
 
   <div class="line"></div>
@@ -332,17 +350,23 @@ export function buildThermalReceiptHtml(bill: ThermalReceiptPayload): string {
     <span>Grand Total &nbsp; ${formatInr(bill.grandTotalMinor)}</span>
   </div>
 
-  <div class="line"></div>
-  <div style="font-size: ${subPx}px; font-weight: 700;">
-    Paid via ${escapeHtml(bill.paymentMethod)}${escapeHtml(channelBadge)}${bill.paymentStatusLabel ? ` (${escapeHtml(bill.paymentStatusLabel)})` : ""}
-  </div>
+  ${!isDineIn ? `
+    <div style="font-size: ${subPx}px; font-weight: 600; margin-top: 3px;">
+      Paid via ${escapeHtml(bill.paymentMethod)}${escapeHtml(channelBadge)}${bill.paymentStatusLabel ? ` (${escapeHtml(bill.paymentStatusLabel)})` : ""}
+    </div>
+  ` : ""}
   ${bill.cashTenderedRupees !== undefined ? `
     <div class="row" style="font-size: ${subPx}px;"><span>Cash Tendered:</span><span>₹${Number(bill.cashTenderedRupees).toFixed(2)}</span></div>
     <div class="row" style="font-size: ${subPx}px;"><span>Change Returned:</span><span>₹${Number(bill.changeDueRupees || 0).toFixed(2)}</span></div>
   ` : ""}
 
-  <div class="dashed"></div>
-  <div class="center" style="font-size: ${subPx}px; font-weight: 700; margin-top: 6px;">
+  ${(isSwiggy || isZomato) ? `
+    <div class="line"></div>
+    <div style="font-size: ${subPx}px; font-weight: 700;">Tax to be paid under section 9(5) by Eco</div>
+  ` : ""}
+
+  <div class="line"></div>
+  <div class="center" style="font-size: ${subPx}px; font-weight: 600; margin-top: 4px;">
     ${bill.fssaiNumber ? `<div>FSSAI Lic No. ${escapeHtml(bill.fssaiNumber)}</div>` : ""}
     <div style="margin-top: 2px;">Thank You. Please Visit Again.</div>
   </div>

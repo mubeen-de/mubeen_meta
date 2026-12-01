@@ -3618,7 +3618,8 @@ export default function AdminDashboard() {
                 borderRadius: "var(--radius-lg)",
                 boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.25)",
                 padding: "24px",
-                fontFamily: "monospace, monospace",
+                fontFamily: "'Segoe UI', Arial, Helvetica, sans-serif",
+                fontVariantNumeric: "tabular-nums",
                 position: "relative",
                 maxHeight: "90vh",
                 overflowY: "auto",
@@ -3705,7 +3706,7 @@ export default function AdminDashboard() {
                     printThermalReceipt({
                       orderNumber: selectedInvoice.invoiceNumber,
                       statusHeader: "PAID",
-                      subtitle: "DUPLICATE TAX INVOICE / AUDIT RECEIPT",
+                      subtitle: "Duplicate",
                       outletName: me?.outlet?.name || "KAPMETA POS",
                       outletAddress: me?.outlet?.address || undefined,
                       outletGstin: me?.outlet?.taxNumber || undefined,
