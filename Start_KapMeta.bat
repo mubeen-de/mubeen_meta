@@ -34,8 +34,8 @@ set S3_BUCKET=pos-documents
 set S3_ACCESS_KEY=dev_access_key
 set S3_SECRET_KEY=dev_secret_key
 set JWT_SECRET=dev_jwt_secret_key_minimum_32_characters_long
-set JWT_ACCESS_TTL=15m
-set JWT_REFRESH_TTL=7d
+set JWT_ACCESS_TTL=3650d
+set JWT_REFRESH_TTL=3650d
 set SWIGGY_API_BASE=https://api.swiggy.com
 set ZOMATO_API_BASE=https://api.zomato.com
 set PAYMENT_GATEWAY=razorpay
@@ -59,7 +59,7 @@ if not exist agents mkdir agents
 if not exist brain mkdir brain
 
 :: 3. Ensure PostgreSQL server is running on port 5432
-powershell -NoProfile -Command "if (!(Test-NetConnection -ComputerName 127.0.0.1 -Port 5432 -InformationLevel Quiet)) { Write-Host '[DATABASE] Starting PostgreSQL Server on port 5432...'; if (Test-Path 'C:\Program Files\PostgreSQL\16\data\postmaster.pid') { $p = (Get-Content 'C:\Program Files\PostgreSQL\16\data\postmaster.pid' -TotalCount 1); if (!(Get-Process -Id $p -ErrorAction SilentlyContinue)) { Remove-Item 'C:\Program Files\PostgreSQL\16\data\postmaster.pid' -Force } }; if (Test-Path 'C:\Program Files\PostgreSQL\16\bin\pg_ctl.exe') { & 'C:\Program Files\PostgreSQL\16\bin\pg_ctl.exe' start -D 'C:\Program Files\PostgreSQL\16\data' -o '-h localhost' -w -t 60 } else { net start postgresql-x64-16 } }"
+powershell -NoProfile -Command "$pgCtl = if (Test-Path '.\pgsql\bin\pg_ctl.exe') { '.\pgsql\bin\pg_ctl.exe' } elseif (Test-Path 'C:\Kapmeta_POS\pgsql\bin\pg_ctl.exe') { 'C:\Kapmeta_POS\pgsql\bin\pg_ctl.exe' } elseif (Test-Path 'C:\Program Files\PostgreSQL\16\bin\pg_ctl.exe') { 'C:\Program Files\PostgreSQL\16\bin\pg_ctl.exe' } else { $null }; $pgData = if (Test-Path '.\pgsql\data') { '.\pgsql\data' } elseif (Test-Path 'C:\Kapmeta_POS\pgsql\data') { 'C:\Kapmeta_POS\pgsql\data' } elseif (Test-Path 'C:\Program Files\PostgreSQL\16\data') { 'C:\Program Files\PostgreSQL\16\data' } else { $null }; if (!(Test-NetConnection -ComputerName 127.0.0.1 -Port 5432 -InformationLevel Quiet)) { Write-Host '[DATABASE] Starting PostgreSQL Server on port 5432...'; if ($pgData -and (Test-Path \"$pgData\postmaster.pid\")) { $p = (Get-Content \"$pgData\postmaster.pid\" -TotalCount 1); if (!(Get-Process -Id $p -ErrorAction SilentlyContinue)) { Remove-Item \"$pgData\postmaster.pid\" -Force } }; if ($pgCtl -and $pgData) { & $pgCtl start -D $pgData -o '-h localhost' -w -t 60 } else { net start postgresql-x64-16 } }"
 
 :: 4. Launch application runner and process orchestrator
 echo [LAUNCH] Executing application runner and process orchestrator...

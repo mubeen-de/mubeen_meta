@@ -202,15 +202,19 @@ export class PrismaMenuCatalogRepository {
     const stationId = patch.station_id !== undefined ? patch.station_id : patch.stationId;
     if (stationId !== undefined) {
       if (stationId) {
-        await this.prisma.$executeRaw`UPDATE menu_categories SET station_id = ${stationId}::uuid WHERE id = ${categoryId}::uuid`.catch(() => {});
+        await this.prisma.$executeRaw`UPDATE menu_categories SET station_id = ${stationId}::uuid, updated_at = NOW() WHERE id = ${categoryId}::uuid`;
       } else {
-        await this.prisma.$executeRaw`UPDATE menu_categories SET station_id = NULL WHERE id = ${categoryId}::uuid`.catch(() => {});
+        await this.prisma.$executeRaw`UPDATE menu_categories SET station_id = NULL, updated_at = NOW() WHERE id = ${categoryId}::uuid`;
       }
-      if (patch.updateExistingItems && stationId) {
-        await this.prisma.$executeRaw`UPDATE menu_items SET station_id = ${stationId}::uuid WHERE category_id = ${categoryId}::uuid AND outlet_id = ${outletId}::uuid`.catch(() => {});
+      if (patch.updateExistingItems) {
+        if (stationId) {
+          await this.prisma.$executeRaw`UPDATE menu_items SET station_id = ${stationId}::uuid, updated_at = NOW() WHERE category_id = ${categoryId}::uuid AND outlet_id = ${outletId}::uuid`;
+        } else {
+          await this.prisma.$executeRaw`UPDATE menu_items SET station_id = NULL, updated_at = NOW() WHERE category_id = ${categoryId}::uuid AND outlet_id = ${outletId}::uuid`;
+        }
       }
     }
-    return { ...updated, station_id: stationId, stationId };
+    return { ...updated, station_id: stationId ?? null, stationId: stationId ?? null };
   }
 
   async deleteCategory(outletId: string, categoryId: string) {

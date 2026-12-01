@@ -9,6 +9,7 @@ import {
   countOrders,
   getOrderDetail,
   addOrderItems,
+  replaceOrderItems,
   PrismaOrderRepository,
   PrismaMenuPriceLookup,
   PrismaModifierPriceLookup,
@@ -866,6 +867,7 @@ ordersRouter.get("/orders/:id", requireAuth, async (req: AuthedRequest, res) => 
           id: ki.id,
           name: ki.menuItem?.name || "Item",
           quantity: ki.quantity,
+          notes: ki.notes || null,
           status: ki.servedAt ? "SERVED" : k.status,
         })),
       })),
@@ -1155,6 +1157,18 @@ ordersRouter.post("/orders/:id/items", requireAuth, requirePermission("order.cre
   }
 });
 
+const ensureCashierOrAbove = async (userId: string, outletId: string): Promise<boolean> => {
+  const userRoles = await prisma.userRole.findMany({
+    where: { userId, OR: [{ outletId }, { outletId: null }] },
+    include: { role: { select: { name: true } } },
+  });
+  const roleNames = userRoles.map((ur) => (ur.role?.name || "").toUpperCase());
+  if (roleNames.length === 0) return true;
+  return roleNames.some((r) =>
+    ["CASHIER", "ADMIN", "SUPER_ADMIN", "OWNER", "MANAGER", "OUTLET_MANAGER", "RESTAURANT_ADMIN"].includes(r)
+  );
+};
+
 // POST & PATCH /orders/:id/items/:itemId/void - Void an item from order (Cashier / Manager / Admin only)
 const handleVoidItem = async (req: AuthedRequest, res: any) => {
   try {
@@ -1166,15 +1180,7 @@ const handleVoidItem = async (req: AuthedRequest, res: any) => {
       "CUSTOMER_VOID";
 
     // Enforce Cashier / Manager / Admin role on backend as well
-    const userRoles = await prisma.userRole.findMany({
-      where: { userId, OR: [{ outletId }, { outletId: null }] },
-      include: { role: { select: { name: true } } },
-    });
-    const roleNames = userRoles.map((ur) => (ur.role?.name || "").toUpperCase());
-    const isCashierOrAbove = roleNames.some((r) =>
-      ["CASHIER", "ADMIN", "SUPER_ADMIN", "OWNER", "MANAGER", "OUTLET_MANAGER", "RESTAURANT_ADMIN"].includes(r)
-    );
-    if (roleNames.length > 0 && !isCashierOrAbove) {
+    if (!(await ensureCashierOrAbove(userId, outletId))) {
       return res.status(403).json({
         error: "CASHIER_ONLY",
         message: "Only Cashiers, Managers, or Admins are authorized to cancel dispatched items.",
@@ -1321,6 +1327,184 @@ const handleVoidItem = async (req: AuthedRequest, res: any) => {
 
 ordersRouter.post("/orders/:id/items/:itemId/void", requireAuth, requirePermission("order.void", "order.cancel"), handleVoidItem);
 ordersRouter.patch("/orders/:id/items/:itemId/void", requireAuth, requirePermission("order.void", "order.cancel"), handleVoidItem);
+
+// POST /orders/:id/items/replace, /orders/:id/replace, /orders/:id/items/:itemId/replace
+// Replaces served/dispatched item(s) with a fresh remake (same item, no extra bill) or swapped item and fires a new replacement KOT
+const handleReplaceItems = async (req: AuthedRequest, res: any) => {
+  try {
+    const outletId = req.auth!.outletId;
+    const userId = req.auth!.userId;
+    const orderId = req.params.id;
+
+    if (!(await ensureCashierOrAbove(userId, outletId))) {
+      return res.status(403).json({
+        error: "CASHIER_ONLY",
+        message: "Only Cashiers, Managers, or Admins are authorized to replace dispatched items.",
+      });
+    }
+
+    const access = await assertWaiterBillAccess(req, orderId, outletId, "manage");
+    if (!access.allowed) {
+      return res.status(403).json({ error: "TABLE_OWNED_BY_ANOTHER_WAITER", message: access.error });
+    }
+
+    const reasonText =
+      (req.body?.reason && String(req.body.reason).trim()) ||
+      (req.body?.reasonCode && String(req.body.reasonCode).trim()) ||
+      "ITEM_REPLACEMENT";
+    const notes = req.body?.notes ? String(req.body.notes).trim() : undefined;
+    const finalReason = notes ? `${reasonText} (${notes})` : reasonText;
+
+    const rawItems = Array.isArray(req.body?.items)
+      ? req.body.items
+      : req.params.itemId
+      ? [
+          {
+            orderItemId: req.params.itemId,
+            quantity: req.body?.quantity,
+            replacementMenuItemId: req.body?.replacementMenuItemId,
+          },
+        ]
+      : [];
+
+    if (rawItems.length === 0) {
+      return res.status(400).json({ error: "items array is required for replacement" });
+    }
+
+    const normalizedItems = rawItems
+      .filter((it: any) => it?.orderItemId)
+      .map((it: any) => ({
+        orderItemId: String(it.orderItemId),
+        quantityToReplace: it.quantityToReplace ?? it.quantity ? Math.max(1, Number(it.quantityToReplace ?? it.quantity)) : undefined,
+        replacementMenuItemId: it.replacementMenuItemId ? String(it.replacementMenuItemId) : undefined,
+      }));
+
+    if (normalizedItems.length === 0) {
+      return res.status(400).json({ error: "No valid orderItemId supplied" });
+    }
+
+    // Fetch existing KOT tickets BEFORE firing new replacement KOT so we can annotate old tickets cleanly
+    const existingKotTickets = await prisma.kOTTicket.findMany({
+      where: { orderId },
+      include: { kotItems: true },
+    });
+
+    const result = await replaceOrderItems(
+      outletId,
+      orderId,
+      normalizedItems,
+      reasonText,
+      userId,
+      orderRepo,
+      notes
+    );
+
+    if (!result.ok) {
+      return res.status(400).json({ error: result.error || "Failed to replace items" });
+    }
+
+    // Update prior KOT tickets so kitchen has full context on what was replaced vs newly fired
+    const UNSERVED_KOT_STATUSES = new Set(["QUEUED", "KOT_CREATED", "PENDING", "PREPARING", "IN_PREPARATION", "READY"]);
+    for (const rep of result.replacedItems) {
+      for (const t of existingKotTickets) {
+        const matchingKi = t.kotItems.find(
+          (ki) =>
+            ki.orderItemId === rep.originalOrderItemId ||
+            (ki.menuItemId === rep.originalMenuItemId && ki.quantity > 0)
+        );
+        if (!matchingKi) continue;
+
+        const isUnserved = UNSERVED_KOT_STATUSES.has(t.status);
+        if (isUnserved) {
+          if (rep.remainingOriginalQuantity > 0) {
+            const nextNote = matchingKi.notes
+              ? `${matchingKi.notes} | 🔄 REPLACED ${rep.replacedQuantity}x -> ${rep.newMenuItemName}: ${finalReason}`
+              : `🔄 REPLACED ${rep.replacedQuantity}x -> ${rep.newMenuItemName}: ${finalReason}`;
+            await prisma.kOTItem.update({
+              where: { id: matchingKi.id },
+              data: { quantity: rep.remainingOriginalQuantity, notes: nextNote },
+            }).catch(() => {});
+          } else {
+            await prisma.kOTItem.update({
+              where: { id: matchingKi.id },
+              data: {
+                quantity: 0,
+                notes: `🔄 REPLACED (${rep.replacedQuantity}x -> ${rep.newMenuItemName}): ${finalReason}`,
+              },
+            }).catch(() => {});
+          }
+          const refreshed = await prisma.kOTItem.findMany({ where: { kotTicketId: t.id } });
+          if (refreshed.length > 0 && refreshed.every((k) => k.quantity === 0)) {
+            await prisma.kOTTicket.update({
+              where: { id: t.id },
+              data: { status: "CANCELLED" },
+            }).catch(() => {});
+          }
+        } else {
+          // Historical SERVED ticket: keep ticket & served qty intact, annotate note for trace
+          const nextNote = matchingKi.notes
+            ? `${matchingKi.notes} | 🔄 ${rep.replacedQuantity}x Replaced -> ${rep.newMenuItemName} (${finalReason})`
+            : `🔄 ${rep.replacedQuantity}x Replaced -> ${rep.newMenuItemName} (${finalReason})`;
+          await prisma.kOTItem.update({
+            where: { id: matchingKi.id },
+            data: { notes: nextNote },
+          }).catch(() => {});
+        }
+        break;
+      }
+    }
+
+    // Fire a brand new QUEUED Replacement KOT ticket for the newly created replacement order items
+    await onItemsAdded(orderId, prisma).catch((err) => {
+      console.error("Failed to create replacement KOT:", err);
+    });
+
+    const updatedOrder = await prisma.order.findUnique({
+      where: { id: orderId },
+      select: {
+        id: true,
+        orderNumber: true,
+        status: true,
+        diningTableId: true,
+        diningTable: { select: { tableNumber: true } },
+      },
+    }).catch(() => null);
+
+    import("../websockets").then(({ broadcast }) => {
+      broadcast(outletId, "order.updated", { orderId, status: updatedOrder?.status });
+      broadcast(outletId, "kot.replaced", {
+        orderId,
+        orderNumber: updatedOrder?.orderNumber,
+        tableNumber: updatedOrder?.diningTable?.tableNumber || null,
+        items: result.replacedItems,
+        reason: finalReason,
+      });
+      broadcast(outletId, "kot.updated", { orderId });
+      if (updatedOrder?.diningTableId) {
+        broadcast(outletId, "table.status_updated", {
+          tableId: updatedOrder.diningTableId,
+          orderId,
+          status: "OCCUPIED",
+          stage: "QUEUED",
+        });
+      }
+    }).catch(() => {});
+
+    res.status(200).json({
+      ok: true,
+      orderId,
+      replacedItems: result.replacedItems,
+      reason: finalReason,
+    });
+  } catch (err: any) {
+    console.error("Error replacing order items:", err);
+    res.status(400).json({ error: err.message || "Failed to replace items" });
+  }
+};
+
+ordersRouter.post("/orders/:id/items/replace", requireAuth, requirePermission("order.void", "order.cancel", "order.create"), handleReplaceItems);
+ordersRouter.post("/orders/:id/replace", requireAuth, requirePermission("order.void", "order.cancel", "order.create"), handleReplaceItems);
+ordersRouter.post("/orders/:id/items/:itemId/replace", requireAuth, requirePermission("order.void", "order.cancel", "order.create"), handleReplaceItems);
 
 // POST & PATCH /orders/:id/charges - Apply discounts / tips / service charges
 const handleCharges = async (req: AuthedRequest, res: any) => {

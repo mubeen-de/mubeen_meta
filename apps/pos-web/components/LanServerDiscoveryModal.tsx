@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { getApiBase } from "../lib/auth";
 
 interface LanServerDiscoveryModalProps {
   onClose: () => void;
@@ -9,13 +10,28 @@ export default function LanServerDiscoveryModal({
   onClose,
   onServerConfigured,
 }: LanServerDiscoveryModalProps) {
-  const [serverIp, setServerIp] = useState("http://localhost:4001");
+  const [serverIp, setServerIp] = useState(() => getApiBase());
+  const [detectedIps, setDetectedIps] = useState<Array<{ name: string; address: string; isWlan: boolean }>>([]);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [pingStatus, setPingStatus] = useState<string | null>(null);
 
   useEffect(() => {
     const saved = localStorage.getItem("kapmeta_lan_server_ip");
     if (saved) setServerIp(saved);
+
+    const probeBase = saved || getApiBase();
+    fetch(`${probeBase}/system/network-ip`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.interfaces && Array.isArray(data.interfaces)) {
+          setDetectedIps(data.interfaces);
+          if (!saved && data.primaryIp) {
+            setServerIp(`http://${data.primaryIp}:4001`);
+          }
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const handleTestConnection = async () => {
@@ -72,8 +88,82 @@ export default function LanServerDiscoveryModal({
         </div>
 
         {pingStatus && (
-          <div style={{ marginTop: "12px", padding: "8px 12px", background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: "6px", fontSize: "0.8125rem" }}>
+          <div style={{ marginTop: "12px", padding: "8px 12px", background: "#f8fafc", color: "#0f172a", border: "1px solid #cbd5e1", borderRadius: "6px", fontSize: "0.8125rem" }}>
             {pingStatus}
+          </div>
+        )}
+
+        {detectedIps.length > 0 && (
+          <div style={{ marginTop: "14px", padding: "10px 12px", background: "rgba(37, 99, 235, 0.12)", border: "1px solid rgba(59, 130, 246, 0.35)", borderRadius: "8px", fontSize: "0.75rem" }}>
+            <div style={{ fontWeight: 700, color: "#93c5fd", marginBottom: "6px" }}>
+              📡 Detected Server LAN / WLAN Addresses & Tablet / TV Links:
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "8px" }}>
+              {detectedIps.map((iface) => (
+                <button
+                  key={iface.address}
+                  type="button"
+                  onClick={() => setServerIp(`http://${iface.address}:4001`)}
+                  style={{
+                    padding: "3px 8px",
+                    borderRadius: "5px",
+                    border: "1px solid rgba(96, 165, 250, 0.4)",
+                    background: serverIp.includes(iface.address) ? "#2563eb" : "rgba(15, 23, 42, 0.7)",
+                    color: "#f8fafc",
+                    fontSize: "0.72rem",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {iface.isWlan ? "📶 Wi-Fi" : "🔌 LAN"} ({iface.name}): {iface.address}
+                </button>
+              ))}
+            </div>
+            {(() => {
+              const hostMatch = serverIp.match(/https?:\/\/([^:/]+)/i);
+              const hostIp = hostMatch?.[1] || detectedIps[0]?.address;
+              if (!hostIp) return null;
+              const links = [
+                { label: "Cashier POS", url: `http://${hostIp}:4444/` },
+                { label: "Waiter Tab", url: `http://${hostIp}:4444/waiter` },
+                { label: "KOT Master TV", url: `http://${hostIp}:4444/kitchen` },
+                { label: "TV1 Chinese", url: `http://${hostIp}:4444/kitchen?station=chinese` },
+                { label: "TV2 Cafe", url: `http://${hostIp}:4444/kitchen?station=cafe` },
+                { label: "TV3 Indian", url: `http://${hostIp}:4444/kitchen?station=indian` },
+                { label: "TV4 South", url: `http://${hostIp}:4444/kitchen?station=south` },
+              ];
+              return (
+                <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                  {links.map((l) => (
+                    <div key={l.label} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+                      <span style={{ color: "#cbd5e1", fontWeight: 600 }}>{l.label}:</span>
+                      <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                        <code style={{ color: "#fde68a", fontSize: "0.7rem" }}>{l.url}</code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(l.url).catch(() => {});
+                            setCopiedUrl(l.url);
+                            setTimeout(() => setCopiedUrl(null), 1500);
+                          }}
+                          style={{
+                            padding: "1px 6px",
+                            fontSize: "0.68rem",
+                            borderRadius: "4px",
+                            border: "1px solid #475569",
+                            background: "#1e293b",
+                            color: "#e2e8f0",
+                            cursor: "pointer",
+                          }}
+                        >
+                          {copiedUrl === l.url ? "✓" : "Copy"}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
         )}
 

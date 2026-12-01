@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Head from "next/head";
 import { useRouter } from "next/router";
 import { authedFetch, useAuthGuard } from "../lib/auth";
 import { useKapmetaSocket } from "../lib/useKapmetaSocket";
+import { posAudio } from "../lib/posAudio";
 import KapMetaHeader from "../components/KapMetaHeader";
 import KapMetaKotView, { KotCardData } from "../components/KapMetaKotView";
 import KotHistoryView from "../components/KotHistoryView";
@@ -44,6 +45,8 @@ export default function KitchenMonitor() {
   const { me, loading: authLoading } = useAuthGuard("kot.read");
   const [tickets, setTickets] = useState<KOTTicket[]>([]);
   const [now, setNow] = useState(Date.now());
+  const [incomingAlert, setIncomingAlert] = useState<string | null>(null);
+  const knownTicketIdsRef = useRef<Set<string> | null>(null);
 
   // /kitchen           -> live KDS card board (real-time work surface)
   // /kitchen?view=list -> historical KOT report table (KotHistoryView)
@@ -71,6 +74,25 @@ export default function KitchenMonitor() {
       })
       .then((data: KOTTicket[]) => {
         const incoming = Array.isArray(data) ? data : [];
+        if (knownTicketIdsRef.current === null) {
+          knownTicketIdsRef.current = new Set(incoming.map((t) => t.id));
+        } else {
+          const newQueued = incoming.filter(
+            (t) =>
+              !knownTicketIdsRef.current!.has(t.id) &&
+              t.status !== "SERVED" &&
+              t.status !== "CANCELLED"
+          );
+          if (newQueued.length > 0) {
+            posAudio.playNewKotAlert();
+            const first = newQueued[0];
+            const tag = first.tableNumber ? `Table ${first.tableNumber}` : first.orderType || "Order";
+            setIncomingAlert(
+              `🔔 New KOT #${first.ticketNumber} (${tag}) received in Kitchen! (${Date.now()})`
+            );
+          }
+          incoming.forEach((t) => knownTicketIdsRef.current!.add(t.id));
+        }
         setTickets(incoming);
       })
       .catch(() => {
@@ -79,13 +101,17 @@ export default function KitchenMonitor() {
   };
 
   useEffect(() => {
+    knownTicketIdsRef.current = null;
     if (authLoading || isHistoryView) return;
     fetchTickets();
   }, [authLoading, isHistoryView, stationParam]);
 
   // Long-lived socket + backup poller + clock tick
   useKapmetaSocket(
-    () => {
+    (payload) => {
+      if (payload?.topic === "kot.created" || payload?.topic === "kot.replaced") {
+        posAudio.playNewKotAlert();
+      }
       fetchTickets();
     },
     !authLoading && !isHistoryView,
@@ -95,7 +121,7 @@ export default function KitchenMonitor() {
   useEffect(() => {
     if (authLoading || isHistoryView) return;
 
-    const interval = setInterval(fetchTickets, 30000);
+    const interval = setInterval(fetchTickets, 10000);
     const clock = setInterval(() => setNow(Date.now()), 1000);
 
     return () => {
@@ -195,6 +221,7 @@ export default function KitchenMonitor() {
       ) : (
         <KapMetaKotView
           initialTickets={mappedTickets}
+          incomingAlert={incomingAlert}
           onUpdateStatus={handleUpdateStatus}
           onMarkFoodReady={(id) => {
             handleUpdateStatus(id, "READY");

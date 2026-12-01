@@ -24,6 +24,30 @@ export interface ModifierPriceLookup {
   getPrices(modifierOptionIds: string[], outletId: string): Promise<Map<string, bigint>>;
 }
 
+export interface ReplaceOrderItemInput {
+  orderItemId: string;
+  quantityToReplace?: number;
+  replacementMenuItemId?: string;
+}
+
+export interface ReplacedItemDetail {
+  originalOrderItemId: string;
+  originalMenuItemId: string;
+  originalMenuItemName: string;
+  newOrderItemId: string;
+  newMenuItemId: string;
+  newMenuItemName: string;
+  replacedQuantity: number;
+  remainingOriginalQuantity: number;
+  isSameItem: boolean;
+}
+
+export interface ReplaceOrderItemsResult {
+  ok: boolean;
+  error?: string;
+  replacedItems: ReplacedItemDetail[];
+}
+
 export interface OrderRepository {
   // Gapless, outlet-scoped, per-day order number (e.g. "20260810-0007") —
   // atomic at the DB level so two concurrent checkouts can't collide.
@@ -55,6 +79,14 @@ export interface OrderRepository {
     reasonCode: string,
     userId: string
   ): Promise<{ ok: boolean }>;
+  replaceItems?(
+    outletId: string,
+    orderId: string,
+    items: ReplaceOrderItemInput[],
+    reasonCode: string,
+    userId: string,
+    notes?: string
+  ): Promise<ReplaceOrderItemsResult>;
   getBill(outletId: string, orderId: string): Promise<BillSummary | null>;
   getBillBySeat(outletId: string, orderId: string): Promise<{ seatNumber: number | null; subtotalMinor: string; paidMinor: string }[]>;
   setCharges(
@@ -419,6 +451,21 @@ export async function voidOrderItem(
   orderRepo: OrderRepository
 ): Promise<{ ok: boolean }> {
   return orderRepo.voidItem(outletId, orderId, orderItemId, reasonCode, userId);
+}
+
+export async function replaceOrderItems(
+  outletId: string,
+  orderId: string,
+  items: ReplaceOrderItemInput[],
+  reasonCode: string,
+  userId: string,
+  orderRepo: OrderRepository,
+  notes?: string
+): Promise<ReplaceOrderItemsResult> {
+  if (!orderRepo.replaceItems) {
+    throw new Error("Order repository does not support item replacement");
+  }
+  return orderRepo.replaceItems(outletId, orderId, items, reasonCode, userId, notes);
 }
 
 export async function getBill(outletId: string, orderId: string, orderRepo: OrderRepository): Promise<BillSummary | null> {

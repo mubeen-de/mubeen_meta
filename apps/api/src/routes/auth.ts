@@ -15,8 +15,10 @@ const rbac = new PrismaRbacChecker(prisma);
 
 const JWT_SECRET = process.env.JWT_SECRET || "dev_jwt_secret_key_minimum_32_characters_long";
 
-const ACCESS_TOKEN_TTL_SECONDS = 900;
-const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+// Non-expiring POS sessions (10 years) so Cashier, Tablets, and Kitchen TVs never get auto-logged out mid-shift.
+// Explicit logout still revokes sessions immediately via POST /auth/logout.
+const ACCESS_TOKEN_TTL_SECONDS = 10 * 365 * 24 * 60 * 60;
+const REFRESH_TOKEN_TTL_MS = 10 * 365 * 24 * 60 * 60 * 1000;
 
 const FAILURE_STATUS: Record<LoginFailure["reason"], number> = {
   INVALID_CREDENTIALS: 401,
@@ -25,6 +27,42 @@ const FAILURE_STATUS: Record<LoginFailure["reason"], number> = {
 };
 
 const router = Router();
+
+async function issueUserSession(userId: string, effectiveOutletId: string) {
+  const sessionStore = new PrismaSessionStore(prisma);
+  const refreshToken = generateRefreshToken();
+  const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
+
+  // Respect ALLOW_MULTI_DEVICE_LOGIN=true so PC Cashier, Waiter Tablets, and 4 Kitchen TVs
+  // can operate concurrently on the LAN/WLAN without kicking each other out.
+  const allowMultiDevice = process.env.ALLOW_MULTI_DEVICE_LOGIN !== "false";
+  if (!allowMultiDevice) {
+    await prisma.session.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    }).catch(() => {});
+  }
+
+  const session = await sessionStore.create(userId, effectiveOutletId, refreshToken, expiresAt);
+
+  if (!allowMultiDevice) {
+    import("../websockets").then(({ broadcast }) => {
+      broadcast(effectiveOutletId, "auth.session_revoked", {
+        userId,
+        activeSessionId: session.id,
+        timestamp: new Date().toISOString(),
+      });
+    }).catch(() => {});
+  }
+
+  const accessToken = signAccessToken(
+    { sub: userId, outletIds: [effectiveOutletId], sessionId: session.id },
+    JWT_SECRET,
+    ACCESS_TOKEN_TTL_SECONDS
+  );
+
+  return { session, accessToken, refreshToken, expiresAt };
+}
 
 router.post("/login", async (req, res) => {
   try {
@@ -39,39 +77,8 @@ router.post("/login", async (req, res) => {
     }
 
     const { user } = result;
-    const sessionStore = new PrismaSessionStore(prisma);
-    const refreshToken = generateRefreshToken();
-    const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
-
     const effectiveOutletId = user.outletId || outletId;
-
-    // Single active device rule: Invalidate any previous active sessions for this user
-    await prisma.session.updateMany({
-      where: {
-        userId: user.userId,
-        revokedAt: null,
-      },
-      data: {
-        revokedAt: new Date(),
-      },
-    }).catch(() => {});
-
-    const session = await sessionStore.create(user.userId, effectiveOutletId, refreshToken, expiresAt);
-
-    // Broadcast session takeover across WebSocket bus
-    import("../websockets").then(({ broadcast }) => {
-      broadcast(effectiveOutletId, "auth.session_revoked", {
-        userId: user.userId,
-        activeSessionId: session.id,
-        timestamp: new Date().toISOString(),
-      });
-    }).catch(() => {});
-
-    const accessToken = signAccessToken(
-      { sub: user.userId, outletIds: [effectiveOutletId], sessionId: session.id },
-      JWT_SECRET,
-      ACCESS_TOKEN_TTL_SECONDS
-    );
+    const { accessToken, refreshToken, expiresAt } = await issueUserSession(user.userId, effectiveOutletId);
 
     res.status(200).json({
       accessToken,
@@ -197,37 +204,7 @@ router.post("/pin-login", async (req, res) => {
       }
     }
 
-    // Single active device rule: Invalidate any previous active sessions for this user
-    await prisma.session.updateMany({
-      where: {
-        userId: user.id,
-        revokedAt: null,
-      },
-      data: {
-        revokedAt: new Date(),
-      },
-    }).catch(() => {});
-
-    const sessionStore = new PrismaSessionStore(prisma);
-    const refreshToken = generateRefreshToken();
-    const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_MS);
-
-    const session = await sessionStore.create(user.id, effectiveOutletId, refreshToken, expiresAt);
-
-    // Broadcast session takeover across WebSocket bus
-    import("../websockets").then(({ broadcast }) => {
-      broadcast(effectiveOutletId, "auth.session_revoked", {
-        userId: user.id,
-        activeSessionId: session.id,
-        timestamp: new Date().toISOString(),
-      });
-    }).catch(() => {});
-
-    const accessToken = signAccessToken(
-      { sub: user.id, outletIds: [effectiveOutletId], sessionId: session.id },
-      JWT_SECRET,
-      ACCESS_TOKEN_TTL_SECONDS
-    );
+    const { accessToken, refreshToken, expiresAt } = await issueUserSession(user.id, effectiveOutletId);
 
     res.status(200).json({
       accessToken,

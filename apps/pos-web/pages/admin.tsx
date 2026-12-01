@@ -3,6 +3,7 @@ import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import { authedFetch, useAuthGuard } from "../lib/auth";
+import { printThermalReceipt, getSavedReceiptFontSize } from "../lib/posPrint";
 import { useKapmetaSocket } from "../lib/useKapmetaSocket";
 import Nav from "../components/Nav";
 import KapMetaHeader from "../components/KapMetaHeader";
@@ -3637,7 +3638,7 @@ export default function AdminDashboard() {
               </div>
 
               <div style={{ borderBottom: "1px dashed #cbd5e1", paddingBottom: "12px", marginBottom: "12px" }}>
-                <table style={{ width: "100%", fontSize: "0.8125rem", borderCollapse: "collapse" }}>
+                <table style={{ width: "100%", fontSize: "0.9375rem", borderCollapse: "collapse" }}>
                   <thead>
                     <tr style={{ borderBottom: "1px solid #e2e8f0", color: "#64748b" }}>
                       <th style={{ textAlign: "left", paddingBottom: "4px" }}>Item</th>
@@ -3648,16 +3649,16 @@ export default function AdminDashboard() {
                   <tbody>
                     {selectedInvoice.items.map((it) => (
                       <tr key={it.id}>
-                        <td style={{ padding: "4px 0" }}>{it.name}</td>
-                        <td style={{ textAlign: "center", padding: "4px 0" }}>{it.quantity}</td>
-                        <td style={{ textAlign: "right", padding: "4px 0" }}>{formatMoney(it.totalMinor)}</td>
+                        <td style={{ padding: "5px 0", fontWeight: 600 }}>{it.name}</td>
+                        <td style={{ textAlign: "center", padding: "5px 0", fontWeight: 600 }}>{it.quantity}</td>
+                        <td style={{ textAlign: "right", padding: "5px 0", fontWeight: 600 }}>{formatMoney(it.totalMinor)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
 
-              <div style={{ fontSize: "0.8125rem", lineHeight: "1.6", borderBottom: "2px dashed #cbd5e1", paddingBottom: "12px", marginBottom: "16px" }}>
+              <div style={{ fontSize: "0.9375rem", lineHeight: "1.6", borderBottom: "2px dashed #cbd5e1", paddingBottom: "12px", marginBottom: "16px" }}>
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
                   <span>Taxable Subtotal:</span>
                   <strong>{formatMoney(selectedInvoice.subtotalMinor)}</strong>
@@ -3670,7 +3671,7 @@ export default function AdminDashboard() {
                   <span>SGST (2.5%):</span>
                   <span>{formatMoney(BigInt(Math.ceil(Number(selectedInvoice.taxTotalMinor) / 2)))}</span>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "1rem", fontWeight: 900, marginTop: "8px", paddingTop: "8px", borderTop: "1px solid #e2e8f0", color: "#0f172a" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "1.1875rem", fontWeight: 900, marginTop: "8px", paddingTop: "8px", borderTop: "1px solid #e2e8f0", color: "#0f172a" }}>
                   <span>GRAND TOTAL:</span>
                   <span>{formatMoney(selectedInvoice.grandTotalMinor)}</span>
                 </div>
@@ -3683,7 +3684,54 @@ export default function AdminDashboard() {
               <div style={{ display: "flex", gap: "10px", marginTop: "16px" }}>
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() => {
+                    const taxNum = Number(selectedInvoice.taxTotalMinor || 0);
+                    const subNum = Number(selectedInvoice.subtotalMinor || 0);
+                    const discNum = Number(selectedInvoice.discountTotalMinor || 0);
+                    const grandNum = Number(selectedInvoice.grandTotalMinor || 0);
+                    const rawTotal = Math.max(0, subNum - discNum) + taxNum;
+                    const roundOffNum = grandNum - rawTotal;
+                    const invUpper = String(selectedInvoice.orderNumber || selectedInvoice.invoiceNumber || "").toUpperCase();
+                    const typeUpper = String(selectedInvoice.orderType || "").toUpperCase();
+                    const detectedChannel = invUpper.startsWith("SWIGGY")
+                      ? "Swiggy"
+                      : invUpper.startsWith("ZOMATO")
+                      ? "Zomato"
+                      : typeUpper === "DELIVERY"
+                      ? "Delivery"
+                      : typeUpper === "PICKUP" || typeUpper === "TAKEAWAY"
+                      ? "Pick Up"
+                      : "Dine In";
+                    printThermalReceipt({
+                      orderNumber: selectedInvoice.invoiceNumber,
+                      statusHeader: "PAID",
+                      subtitle: "DUPLICATE TAX INVOICE / AUDIT RECEIPT",
+                      outletName: me?.outlet?.name || "KAPMETA POS",
+                      outletAddress: me?.outlet?.address || undefined,
+                      outletGstin: me?.outlet?.taxNumber || undefined,
+                      fssaiNumber: me?.outlet?.fssaiNumber || undefined,
+                      tableNumber: selectedInvoice.tableNumber,
+                      orderType: typeUpper === "DELIVERY" ? "Delivery" : typeUpper === "PICKUP" || typeUpper === "TAKEAWAY" ? "Pick Up" : "Dine In",
+                      orderChannel: detectedChannel,
+                      cashierName: me?.name || "biller",
+                      createdAt: selectedInvoice.createdAt,
+                      items: selectedInvoice.items.map((it) => ({
+                        name: it.name,
+                        qty: it.quantity,
+                        unitPriceMinor: Number(it.priceMinor || 0),
+                        priceMinor: Number(it.totalMinor || 0),
+                      })),
+                      totalSubtotalMinor: subNum,
+                      discountMinor: discNum,
+                      cgstMinor: Math.floor(taxNum / 2),
+                      sgstMinor: Math.ceil(taxNum / 2),
+                      roundOffMinor: roundOffNum,
+                      grandTotalMinor: grandNum,
+                      paymentMethod: selectedInvoice.paymentMethod || "Cash",
+                      paymentStatusLabel: "CAPTURED",
+                      baseFontPx: getSavedReceiptFontSize(16),
+                    });
+                  }}
                   style={{
                     flex: 1,
                     padding: "10px",

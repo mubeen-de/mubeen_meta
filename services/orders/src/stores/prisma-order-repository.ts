@@ -8,6 +8,9 @@ import type {
   OrderDetail,
   BillSummary,
   RevenueTrendPoint,
+  ReplaceOrderItemInput,
+  ReplacedItemDetail,
+  ReplaceOrderItemsResult,
 } from "../order-service";
 import { TERMINAL_ORDER_STATUSES } from "../order-service";
 import type { OrderStatus, CreateOrderInput, PricedOrder } from "@kapmeta/shared-types/orders";
@@ -739,20 +742,7 @@ export class PrismaOrderRepository implements OrderRepository {
           },
         });
       } else {
-        const remainingSubtotal = remainingItems.reduce((acc, it) => acc + (it.subtotal || 0n), 0n);
-        const originalSubtotal = (order?.subtotal || 1n) > 0n ? order!.subtotal : 1n;
-        const currentTax = order?.taxTotal || 0n;
-        const remainingTax = (currentTax * remainingSubtotal) / originalSubtotal;
-        const remainingGrandTotal = remainingSubtotal + remainingTax + (order?.tipTotal || 0n) + (order?.serviceChargeTotal || 0n) - (order?.discountTotal || 0n);
-
-        await tx.order.update({
-          where: { id: orderId },
-          data: {
-            subtotal: remainingSubtotal,
-            taxTotal: remainingTax,
-            grandTotal: remainingGrandTotal > 0n ? remainingGrandTotal : 0n,
-          },
-        });
+        await this.recomputeTotalsFromActiveItems(tx, orderId, order, remainingItems);
       }
 
       await writeAuditLog(tx, {
@@ -767,6 +757,209 @@ export class PrismaOrderRepository implements OrderRepository {
       });
 
       return { ok: true, voidedQuantity: voidQty, remainingQuantity: remainingQty };
+    });
+  }
+
+  private async recomputeTotalsFromActiveItems(
+    tx: any,
+    orderId: string,
+    order: any,
+    activeItems: Array<{ subtotal?: bigint | null }>
+  ): Promise<void> {
+    const remainingSubtotal = activeItems.reduce((acc, it) => acc + (it.subtotal || 0n), 0n);
+    const originalSubtotal = (order?.subtotal || 1n) > 0n ? order!.subtotal : 1n;
+    const currentTax = order?.taxTotal || 0n;
+    // Preserve exact tax when subtotal is unchanged (e.g. same-item replacement), otherwise scale proportionally
+    const remainingTax =
+      remainingSubtotal === originalSubtotal
+        ? currentTax
+        : currentTax > 0n
+        ? (currentTax * remainingSubtotal) / originalSubtotal
+        : (remainingSubtotal * 5n) / 100n;
+    const remainingGrandTotal =
+      remainingSubtotal +
+      remainingTax +
+      (order?.tipTotal || 0n) +
+      (order?.serviceChargeTotal || 0n) -
+      (order?.discountTotal || 0n);
+
+    await tx.order.update({
+      where: { id: orderId },
+      data: {
+        subtotal: remainingSubtotal,
+        taxTotal: remainingTax,
+        grandTotal: remainingGrandTotal > 0n ? remainingGrandTotal : 0n,
+      },
+    });
+  }
+
+  async replaceItems(
+    outletId: string,
+    orderId: string,
+    items: ReplaceOrderItemInput[],
+    reasonCode: string,
+    userId: string,
+    notes?: string
+  ): Promise<ReplaceOrderItemsResult> {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id: orderId, outletId },
+      });
+      if (!order) {
+        return { ok: false, error: "Order not found", replacedItems: [] };
+      }
+      if (["COMPLETED", "CANCELLED", "FAILED"].includes(order.status)) {
+        return {
+          ok: false,
+          error: `Cannot replace items on an order with status ${order.status}`,
+          replacedItems: [],
+        };
+      }
+
+      const combinedReason = notes ? `${reasonCode} (${notes})` : reasonCode;
+      const replacedItems: ReplacedItemDetail[] = [];
+
+      for (const reqItem of items) {
+        const item = await tx.orderItem.findFirst({
+          where: { id: reqItem.orderItemId, orderId, outletId, isVoided: false },
+          include: { menuItem: { select: { name: true } } },
+        });
+        if (!item) continue;
+
+        const totalQty = Number(item.quantity) || 1;
+        const replaceQty =
+          reqItem.quantityToReplace && Number(reqItem.quantityToReplace) > 0
+            ? Math.min(totalQty, Math.max(1, Number(reqItem.quantityToReplace)))
+            : totalQty;
+        const remainingQty = totalQty - replaceQty;
+
+        const isSameItem = !reqItem.replacementMenuItemId || reqItem.replacementMenuItemId === item.menuItemId;
+        const targetMenuItemId = reqItem.replacementMenuItemId || item.menuItemId;
+
+        let targetMenuItemName = item.menuItem?.name || "Item";
+        let targetUnitPrice = item.unitPrice;
+
+        if (!isSameItem) {
+          const targetMenu = await tx.menuItem.findFirst({
+            where: { id: targetMenuItemId, outletId },
+            select: { id: true, name: true, price: true },
+          });
+          if (!targetMenu) {
+            throw new Error(`Replacement menu item ${targetMenuItemId} not found`);
+          }
+          targetMenuItemName = targetMenu.name;
+          const num = Number(targetMenu.price || 0);
+          targetUnitPrice = Number.isInteger(num) && num >= 100 ? BigInt(num) : BigInt(Math.round(num * 100));
+        }
+
+        const originalName = item.menuItem?.name || "Item";
+        const voidReasonText = isSameItem
+          ? `REPLACED (Remake): ${combinedReason}`
+          : `REPLACED -> ${targetMenuItemName}: ${combinedReason}`;
+
+        if (remainingQty > 0) {
+          await tx.orderItem.update({
+            where: { id: item.id },
+            data: {
+              quantity: remainingQty,
+              subtotal: item.unitPrice * BigInt(remainingQty),
+            },
+          });
+
+          await tx.orderItem.create({
+            data: {
+              outletId,
+              orderId,
+              menuItemId: item.menuItemId,
+              quantity: replaceQty,
+              unitPrice: item.unitPrice,
+              subtotal: item.unitPrice * BigInt(replaceQty),
+              isVoided: true,
+              voidReason: voidReasonText,
+              voidedBy: userId,
+              course: item.course,
+              seatNumber: item.seatNumber,
+              notes: notes || item.notes,
+            },
+          });
+        } else {
+          await tx.orderItem.update({
+            where: { id: item.id },
+            data: {
+              isVoided: true,
+              voidedBy: userId,
+              voidReason: voidReasonText,
+            },
+          });
+        }
+
+        const newOrderItemId = crypto.randomUUID();
+        const replaceTag = isSameItem
+          ? `🔄 REPLACE (Remake): ${combinedReason}`
+          : `🔄 REPLACE (From ${originalName}): ${combinedReason}`;
+
+        await tx.orderItem.create({
+          data: {
+            id: newOrderItemId,
+            outletId,
+            orderId,
+            menuItemId: targetMenuItemId,
+            quantity: replaceQty,
+            unitPrice: targetUnitPrice,
+            subtotal: targetUnitPrice * BigInt(replaceQty),
+            isVoided: false,
+            course: item.course,
+            seatNumber: item.seatNumber,
+            notes: replaceTag,
+          },
+        });
+
+        replacedItems.push({
+          originalOrderItemId: item.id,
+          originalMenuItemId: item.menuItemId,
+          originalMenuItemName: originalName,
+          newOrderItemId,
+          newMenuItemId: targetMenuItemId,
+          newMenuItemName: targetMenuItemName,
+          replacedQuantity: replaceQty,
+          remainingOriginalQuantity: remainingQty,
+          isSameItem,
+        });
+      }
+
+      if (replacedItems.length === 0) {
+        return { ok: false, error: "No eligible active items found to replace", replacedItems: [] };
+      }
+
+      const activeItems = await tx.orderItem.findMany({
+        where: { orderId, outletId, isVoided: false },
+      });
+      await this.recomputeTotalsFromActiveItems(tx, orderId, order, activeItems);
+
+      await writeAuditLog(tx, {
+        outletId,
+        userId,
+        action: "ORDER_ITEM_REPLACED",
+        entityType: "ORDER",
+        entityId: orderId,
+        beforeState: {
+          replaced: replacedItems.map((r) => ({
+            orderItemId: r.originalOrderItemId,
+            item: r.originalMenuItemName,
+            qty: r.replacedQuantity,
+          })),
+        },
+        afterState: {
+          replacements: replacedItems.map((r) => ({
+            orderItemId: r.newOrderItemId,
+            item: r.newMenuItemName,
+            qty: r.replacedQuantity,
+          })),
+        },
+        reasonCode: combinedReason,
+      });
+
+      return { ok: true, replacedItems };
     });
   }
 

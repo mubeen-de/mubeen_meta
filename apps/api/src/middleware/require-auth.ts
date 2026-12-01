@@ -36,17 +36,17 @@ export async function requireAuth(req: AuthedRequest, res: Response, next: NextF
 
   const userId = claims.sub || (claims as any).userId;
 
-  // Single-device session validation: check if this session was revoked by another device login
+  // Check only explicit revocation (manual logout or forced single-device takeover), never idle timing expiry
   if (claims.sessionId) {
     try {
       const session = await prisma.session.findUnique({
         where: { id: claims.sessionId },
-        select: { revokedAt: true, expiresAt: true },
+        select: { revokedAt: true },
       });
-      if (session && (session.revokedAt !== null || session.expiresAt < new Date())) {
+      if (session && session.revokedAt !== null) {
         res.status(401).json({
           error: "SESSION_TERMINATED",
-          message: "Session ended because your account logged in from another device.",
+          message: "Session ended because your account logged out or transferred.",
         });
         return;
       }

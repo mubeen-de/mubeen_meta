@@ -1,0 +1,450 @@
+/**
+ * Shared thermal receipt & KOT slip printing utilities for KapMeta POS.
+ * Uses a painted off-screen iframe instead of window.open popups so browser
+ * popup blockers and window.onload/close races never produce blank paper.
+ */
+
+export interface ThermalReceiptItem {
+  name: string;
+  qty: number;
+  unitPriceMinor?: number;
+  priceMinor: number;
+}
+
+export interface ThermalReceiptPayload {
+  orderNumber: string;
+  statusHeader?: string;
+  subtitle?: string;
+  outletName?: string;
+  outletGstin?: string;
+  outletAddress?: string;
+  fssaiNumber?: string | null;
+  tableNumber?: string | null;
+  orderType?: string | null;
+  orderChannel?: string | null;
+  channelOrderRef?: string | null;
+  cashierName?: string | null;
+  tokenNumber?: string | null;
+  customerName?: string | null;
+  customerPhone?: string | null;
+  createdAt: string;
+  items: ThermalReceiptItem[];
+  totalSubtotalMinor: number;
+  packagingChargeMinor?: number;
+  discountMinor?: number;
+  discountReason?: string | null;
+  cgstMinor: number;
+  sgstMinor: number;
+  roundOffMinor?: number;
+  grandTotalMinor: number;
+  paymentMethod: string;
+  paymentStatusLabel?: string;
+  cashTenderedRupees?: number;
+  changeDueRupees?: number;
+  baseFontPx?: number;
+}
+
+export interface ThermalKotItem {
+  name: string;
+  quantity: number;
+  notes?: string | null;
+  seatNumber?: number | null;
+}
+
+export interface ThermalKotPayload {
+  ticketNumber: string | number;
+  outletName?: string;
+  orderType?: string;
+  tableOrTag?: string;
+  stationOrCaptainLabel: string;
+  stationOrCaptainValue: string;
+  createdAt?: string;
+  items: ThermalKotItem[];
+  baseFontPx?: number;
+}
+
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatPlainAmount(minor: number): string {
+  return (Number(minor || 0) / 100).toFixed(2);
+}
+
+function formatSignedAmount(minor: number): string {
+  const num = Number(minor || 0) / 100;
+  return num >= 0 ? `+${num.toFixed(2)}` : num.toFixed(2);
+}
+
+function formatInr(minor: number): string {
+  return `₹${formatPlainAmount(minor)}`;
+}
+
+export function formatOrderChannelLine(
+  orderChannel?: string | null,
+  channelOrderRef?: string | null,
+  tableNumber?: string | null
+): string {
+  const channel = (orderChannel || "").trim();
+  const ref = (channelOrderRef || "").trim();
+  if (/^swiggy$/i.test(channel)) {
+    return ref ? `From Swiggy [${ref}]` : "From Swiggy";
+  }
+  if (/^zomato$/i.test(channel)) {
+    return ref ? `From Zomato [${ref}]` : "From Zomato";
+  }
+  if (/^dine[\s_-]?in$/i.test(channel) || !channel) {
+    return tableNumber && tableNumber !== "Select Table" && tableNumber !== "Direct"
+      ? `Dine In [Table ${tableNumber}]`
+      : "Dine In";
+  }
+  return ref ? `${channel} [${ref}]` : channel;
+}
+
+export function formatReceiptDateParts(isoOrDate: string): { dateStr: string; timeStr: string } {
+  const d = new Date(isoOrDate);
+  if (Number.isNaN(d.getTime())) {
+    return { dateStr: isoOrDate, timeStr: "" };
+  }
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yy = String(d.getFullYear()).slice(-2);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return { dateStr: `${dd}/${mm}/${yy}`, timeStr: `${hh}:${min}` };
+}
+
+export function getSavedReceiptFontSize(defaultSize = 16): number {
+  if (typeof window === "undefined") return defaultSize;
+  try {
+    const saved = Number(localStorage.getItem("kapmeta_receipt_font_size"));
+    if (saved >= 12 && saved <= 22) return saved;
+  } catch {
+    // Ignore storage read errors in restricted contexts
+  }
+  return defaultSize;
+}
+
+/**
+ * Prints self-contained HTML inside a painted off-screen iframe.
+ * Falls back to a popup window only if iframe creation fails.
+ */
+export function printHtmlDocument(html: string): void {
+  if (typeof document === "undefined") return;
+
+  const existing = document.querySelectorAll("iframe.kapmeta-print-frame");
+  existing.forEach((node) => node.remove());
+
+  const iframe = document.createElement("iframe");
+  iframe.className = "kapmeta-print-frame";
+  iframe.setAttribute("aria-hidden", "true");
+  // Keep non-zero dimensions off-screen so Chromium lays out and paints all text
+  // instead of skipping rendering on a 0x0 or display:none frame.
+  iframe.style.position = "fixed";
+  iframe.style.left = "-10000px";
+  iframe.style.top = "0";
+  iframe.style.width = "320px";
+  iframe.style.height = "800px";
+  iframe.style.border = "0";
+  iframe.style.opacity = "0";
+  iframe.style.pointerEvents = "none";
+
+  document.body.appendChild(iframe);
+
+  const win = iframe.contentWindow;
+  const doc = win?.document;
+
+  if (!win || !doc) {
+    iframe.remove();
+    const popup = window.open("", "_blank", "width=400,height=650");
+    if (!popup) {
+      alert("Unable to open print frame. Please check browser permissions.");
+      return;
+    }
+    popup.document.open();
+    popup.document.write(html);
+    popup.document.close();
+    setTimeout(() => {
+      popup.focus();
+      popup.print();
+    }, 200);
+    return;
+  }
+
+  let printed = false;
+  const cleanup = () => {
+    setTimeout(() => {
+      if (iframe.parentNode) iframe.remove();
+    }, 1000);
+  };
+
+  const triggerPrint = () => {
+    if (printed) return;
+    printed = true;
+    win.onafterprint = cleanup;
+    // Wait two animation frames + small delay so fonts & layout finish painting
+    win.requestAnimationFrame(() => {
+      win.requestAnimationFrame(() => {
+        setTimeout(() => {
+          win.focus();
+          win.print();
+          setTimeout(cleanup, 120000);
+        }, 120);
+      });
+    });
+  };
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  if (doc.readyState === "complete") {
+    triggerPrint();
+  } else {
+    iframe.addEventListener("load", triggerPrint, { once: true });
+    setTimeout(triggerPrint, 250);
+  }
+}
+
+export function buildThermalReceiptHtml(bill: ThermalReceiptPayload): string {
+  const baseFontPx = Math.max(12, Math.min(22, Number(bill.baseFontPx || 16)));
+  const headerPx = baseFontPx + 3;
+  const totalPx = baseFontPx + 4;
+  const subPx = Math.max(11, baseFontPx - 2);
+
+  const { dateStr, timeStr } = formatReceiptDateParts(bill.createdAt);
+  const channelLine = formatOrderChannelLine(bill.orderChannel, bill.channelOrderRef, bill.tableNumber);
+  const orderTypeDisplay = bill.orderType || bill.orderChannel || "Dine In";
+  const totalQty = (bill.items || []).reduce((sum, it) => sum + Number(it.qty || 1), 0);
+  const roundOffMinor = Number(bill.roundOffMinor ?? 0);
+  const channelBadge = bill.orderChannel ? ` [${bill.orderChannel}]` : "";
+
+  const itemsRows = (bill.items || [])
+    .map((it) => {
+      const qty = Math.max(1, Number(it.qty || 1));
+      const lineTotal = Number(it.priceMinor || 0);
+      const unitMinor =
+        it.unitPriceMinor !== undefined ? Number(it.unitPriceMinor) : Math.round(lineTotal / qty);
+      return `
+      <tr>
+        <td style="padding: 4px 4px 4px 0; font-size: ${baseFontPx}px; font-weight: 700; vertical-align: top;">${escapeHtml(it.name)}</td>
+        <td style="padding: 4px 4px; font-size: ${baseFontPx}px; font-weight: 700; text-align: center; vertical-align: top;">${qty}</td>
+        <td style="padding: 4px 4px; font-size: ${baseFontPx}px; font-weight: 700; text-align: right; white-space: nowrap; vertical-align: top;">${formatPlainAmount(unitMinor)}</td>
+        <td style="padding: 4px 0 4px 4px; font-size: ${baseFontPx}px; font-weight: 700; text-align: right; white-space: nowrap; vertical-align: top;">${formatPlainAmount(lineTotal)}</td>
+      </tr>`;
+    })
+    .join("");
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Bill #${escapeHtml(bill.orderNumber)}</title>
+  <style>
+    @page { margin: 2mm; }
+    * { box-sizing: border-box; color: #000 !important; }
+    html, body {
+      margin: 0;
+      padding: 2mm 3mm;
+      width: 100%;
+      max-width: 72mm;
+      font-family: 'Courier New', Courier, monospace;
+      font-size: ${baseFontPx}px;
+      line-height: 1.35;
+      color: #000 !important;
+      background: #fff !important;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .center { text-align: center; }
+    .line { border-top: 1px solid #000; margin: 5px 0; }
+    .dashed { border-top: 1px dashed #000; margin: 5px 0; }
+    .row { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; margin: 2px 0; }
+    table { width: 100%; border-collapse: collapse; }
+    th { border-bottom: 1px solid #000; padding: 3px 2px; font-size: ${subPx}px; font-weight: 900; }
+  </style>
+</head>
+<body>
+  <div class="center">
+    <div style="font-size: ${subPx}px; font-weight: 900; letter-spacing: 1px;">${escapeHtml(bill.statusHeader || "PAID")}</div>
+    <div style="font-size: ${headerPx}px; font-weight: 900; margin-top: 2px;">${escapeHtml((bill.outletName || "KAPMETA POS").toUpperCase())}</div>
+    ${bill.subtitle ? `<div style="font-size: ${subPx}px; font-weight: 700;">${escapeHtml(bill.subtitle)}</div>` : ""}
+    ${bill.outletAddress ? `<div style="font-size: ${subPx}px; margin-top: 1px;">${escapeHtml(bill.outletAddress)}</div>` : ""}
+    ${bill.outletGstin ? `<div style="font-size: ${subPx}px; font-weight: 700; margin-top: 1px;">GSTIN : ${escapeHtml(bill.outletGstin)}</div>` : ""}
+  </div>
+
+  <div class="line"></div>
+  <div style="font-size: ${baseFontPx}px; font-weight: 900;">${escapeHtml(channelLine)}</div>
+  ${bill.customerName ? `<div style="font-size: ${subPx}px; font-weight: 700; margin-top: 1px;">Name: ${escapeHtml(bill.customerName)}${bill.customerPhone ? ` (${escapeHtml(bill.customerPhone)})` : ""}</div>` : ""}
+
+  <div class="line"></div>
+  <div class="row" style="font-size: ${subPx}px;">
+    <span>Date: ${escapeHtml(dateStr)}${timeStr ? `<br/>${escapeHtml(timeStr)}` : ""}</span>
+    <span style="font-weight: 900;">${escapeHtml(orderTypeDisplay)}</span>
+  </div>
+  <div class="row" style="font-size: ${subPx}px; margin-top: 3px;">
+    <span>Cashier: ${escapeHtml(bill.cashierName || "biller")}</span>
+    <span>Bill No.: <strong>${escapeHtml(bill.orderNumber)}</strong></span>
+  </div>
+  ${bill.tokenNumber ? `<div style="font-size: ${baseFontPx}px; font-weight: 900; margin-top: 2px;">Token No.: ${escapeHtml(bill.tokenNumber)}</div>` : ""}
+
+  <div class="line"></div>
+  <table>
+    <thead>
+      <tr>
+        <th style="text-align: left;">Item</th>
+        <th style="text-align: center;">Qty.</th>
+        <th style="text-align: right;">Price</th>
+        <th style="text-align: right;">Amount</th>
+      </tr>
+    </thead>
+    <tbody>${itemsRows}</tbody>
+  </table>
+  <div class="line"></div>
+
+  <div class="row" style="font-size: ${baseFontPx}px; font-weight: 700;">
+    <span>Total Qty: ${totalQty}</span>
+    <span>Sub Total &nbsp; ${formatPlainAmount(bill.totalSubtotalMinor)}</span>
+  </div>
+  ${Number(bill.packagingChargeMinor || 0) > 0 ? `<div class="row" style="font-size: ${subPx}px;"><span>Packaging Charge</span><span>${formatPlainAmount(Number(bill.packagingChargeMinor || 0))}</span></div>` : ""}
+  ${Number(bill.discountMinor || 0) > 0 ? `<div class="row" style="font-size: ${subPx}px; font-weight: 700;"><span>Discount (${escapeHtml(bill.discountReason || "Courtesy")})</span><span>-${formatPlainAmount(Number(bill.discountMinor || 0))}</span></div>` : ""}
+  <div class="row" style="font-size: ${subPx}px;">
+    <span></span>
+    <span>SGST 2.5% &nbsp;&nbsp;&nbsp; ${formatPlainAmount(bill.sgstMinor)}</span>
+  </div>
+  <div class="row" style="font-size: ${subPx}px;">
+    <span></span>
+    <span>CGST 2.5% &nbsp;&nbsp;&nbsp; ${formatPlainAmount(bill.cgstMinor)}</span>
+  </div>
+
+  <div class="line"></div>
+  <div class="row" style="font-size: ${subPx}px;">
+    <span></span>
+    <span>Round off &nbsp;&nbsp;&nbsp; ${formatSignedAmount(roundOffMinor)}</span>
+  </div>
+  <div class="row" style="font-size: ${totalPx}px; font-weight: 900; margin-top: 2px;">
+    <span></span>
+    <span>Grand Total &nbsp; ${formatInr(bill.grandTotalMinor)}</span>
+  </div>
+
+  <div class="line"></div>
+  <div style="font-size: ${subPx}px; font-weight: 700;">
+    Paid via ${escapeHtml(bill.paymentMethod)}${escapeHtml(channelBadge)}${bill.paymentStatusLabel ? ` (${escapeHtml(bill.paymentStatusLabel)})` : ""}
+  </div>
+  ${bill.cashTenderedRupees !== undefined ? `
+    <div class="row" style="font-size: ${subPx}px;"><span>Cash Tendered:</span><span>₹${Number(bill.cashTenderedRupees).toFixed(2)}</span></div>
+    <div class="row" style="font-size: ${subPx}px;"><span>Change Returned:</span><span>₹${Number(bill.changeDueRupees || 0).toFixed(2)}</span></div>
+  ` : ""}
+
+  <div class="dashed"></div>
+  <div class="center" style="font-size: ${subPx}px; font-weight: 700; margin-top: 6px;">
+    ${bill.fssaiNumber ? `<div>FSSAI Lic No. ${escapeHtml(bill.fssaiNumber)}</div>` : ""}
+    <div style="margin-top: 2px;">Thank You. Please Visit Again.</div>
+  </div>
+</body>
+</html>`;
+}
+
+export function printThermalReceipt(bill: ThermalReceiptPayload): void {
+  printHtmlDocument(buildThermalReceiptHtml(bill));
+}
+
+export function buildThermalKotHtml(kot: ThermalKotPayload): string {
+  const baseFontPx = Math.max(12, Math.min(20, Number(kot.baseFontPx || 14)));
+  const qtyPx = baseFontPx + 1;
+  const subPx = Math.max(11, baseFontPx - 2);
+  const created = kot.createdAt ? new Date(kot.createdAt) : new Date();
+  const orderTimeStr = created.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true });
+  const orderDateStr = created.toLocaleDateString();
+  const totalQty = (kot.items || []).reduce((sum, it) => sum + (it.quantity || 1), 0);
+
+  const itemsHtml = (kot.items || [])
+    .map(
+      (it) => `
+      <tr>
+        <td style="width: 36px; font-size: ${qtyPx}px; font-weight: 900; vertical-align: top; padding: 4px 0;">${it.quantity}x</td>
+        <td style="font-size: ${baseFontPx}px; font-weight: 700; vertical-align: top; padding: 4px 0;">
+          ${escapeHtml(it.name)}
+          ${it.seatNumber ? `<span style="font-size: ${subPx}px; font-weight: 700;"> [Seat #${it.seatNumber}]</span>` : ""}
+          ${it.notes ? `<div style="font-size: ${subPx}px; font-weight: 700; margin-top: 2px;">↳ ${escapeHtml(it.notes)}</div>` : ""}
+        </td>
+      </tr>`
+    )
+    .join("");
+
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>KOT #${escapeHtml(kot.ticketNumber)}</title>
+  <style>
+    @page { margin: 2mm; }
+    * { box-sizing: border-box; color: #000 !important; }
+    html, body {
+      margin: 0;
+      padding: 2mm 3mm;
+      width: 100%;
+      max-width: 72mm;
+      font-family: 'Courier New', Courier, monospace;
+      font-size: ${baseFontPx}px;
+      line-height: 1.35;
+      color: #000 !important;
+      background: #fff !important;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .center { text-align: center; }
+    .divider { border-top: 1px dashed #000; margin: 6px 0; }
+    .meta-row { display: flex; justify-content: space-between; gap: 6px; font-size: ${subPx}px; margin: 2px 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+    th { border-bottom: 1px dashed #000; padding: 4px 0; font-size: ${subPx}px; text-align: left; }
+  </style>
+</head>
+<body>
+  <div class="center">
+    <div style="font-size: ${baseFontPx + 3}px; font-weight: 900;">${escapeHtml((kot.outletName || "KAPMETA POS").toUpperCase())}</div>
+    <div style="font-size: ${baseFontPx}px; font-weight: 900; margin: 3px 0;">*** KITCHEN ORDER TICKET ***</div>
+  </div>
+  <div class="divider"></div>
+  <div class="meta-row">
+    <span>KOT #: <strong>${escapeHtml(kot.ticketNumber)}</strong></span>
+    <span><strong>${escapeHtml(kot.orderType || "DINE IN")}</strong></span>
+  </div>
+  <div class="meta-row">
+    <span>Table/Tag: <strong>${escapeHtml(kot.tableOrTag || "Direct")}</strong></span>
+    <span>${escapeHtml(kot.stationOrCaptainLabel)}: <strong>${escapeHtml(kot.stationOrCaptainValue)}</strong></span>
+  </div>
+  <div class="meta-row">
+    <span>Time: ${escapeHtml(orderTimeStr)}</span>
+    <span>Date: ${escapeHtml(orderDateStr)}</span>
+  </div>
+  <div class="divider"></div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 36px;">QTY</th>
+        <th>ITEM DESCRIPTION</th>
+      </tr>
+    </thead>
+    <tbody>${itemsHtml}</tbody>
+  </table>
+  <div class="divider"></div>
+  <div class="meta-row" style="font-size: ${baseFontPx}px; font-weight: 900; margin-top: 6px;">
+    <span>TOTAL ITEMS:</span>
+    <span>${totalQty}</span>
+  </div>
+  <div class="center" style="margin-top: 8px; font-size: ${subPx}px; font-weight: 700;">
+    Kitchen Work Order • KapMeta POS
+  </div>
+</body>
+</html>`;
+}
+
+export function printThermalKot(kot: ThermalKotPayload): void {
+  printHtmlDocument(buildThermalKotHtml(kot));
+}

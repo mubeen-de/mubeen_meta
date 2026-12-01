@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import Head from "next/head";
-import { authedFetch, useAuthGuard } from "../lib/auth";
+import { authedFetch, useAuthGuard, getWsBase, getSession } from "../lib/auth";
 import Nav from "../components/Nav";
 
 type Range = "24h" | "7d" | "30d";
@@ -150,11 +150,13 @@ export default function KitchenAnalytics() {
   useEffect(() => {
     if (authLoading) return;
 
-    const ws = new WebSocket("ws://localhost:4001/ws");
+    const token = getSession()?.accessToken || "";
+    const wsUrl = token ? `${getWsBase()}?token=${encodeURIComponent(token)}` : getWsBase();
+    const ws = new WebSocket(wsUrl);
     ws.onmessage = (event) => {
       try {
         const payload = JSON.parse(event.data);
-        if (payload.topic === "kot.status_updated" || payload.topic === "kot.created") {
+        if (payload.topic === "kot.status_updated" || payload.topic === "kot.created" || payload.topic === "kot.replaced" || payload.topic === "kot.cancelled") {
           fetchStats(range, stationFilter);
         }
       } catch (err) {

@@ -543,8 +543,14 @@ export default function MenuManagement() {
     setEditCategoryId(cat.id);
     setEditCategoryName(cat.name);
     setEditCategoryDescription(cat.description || "");
-    setEditCategoryStationId(cat.station_id || cat.stationId || "");
-    setEditCategoryUpdateItems(false);
+    const existingStation =
+      cat.station_id ||
+      cat.stationId ||
+      (itemsByCategory[cat.id] || []).find((it) => it.station_id || it.stationId)?.station_id ||
+      (itemsByCategory[cat.id] || []).find((it) => it.station_id || it.stationId)?.stationId ||
+      "";
+    setEditCategoryStationId(existingStation);
+    setEditCategoryUpdateItems(true);
     setIsEditCategoryOpen(true);
   };
 

@@ -3,6 +3,7 @@ import Head from "next/head";
 import Link from "next/link";
 import { authedFetch, useAuthGuard, logout } from "../lib/auth";
 import { useKapmetaSocket } from "../lib/useKapmetaSocket";
+import { posAudio } from "../lib/posAudio";
 import CaptainNavDrawer from "../components/CaptainNavDrawer";
 import UnsuccessfulKotModal from "../components/UnsuccessfulKotModal";
 import LanServerDiscoveryModal from "../components/LanServerDiscoveryModal";
@@ -190,44 +191,10 @@ async function syncOfflineQueue() {
 }
 
 // ----------------------------------------------------
-// Web Audio API: Native synthesised bell chime for KOT pickup
+// Web Audio API: Uses shared unlocked posAudio bell chime for Food Ready & pickup
 // ----------------------------------------------------
 function playPickupBeep() {
-  if (typeof window === "undefined") return;
-  try {
-    const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioContextClass) return;
-    const ctx = new AudioContextClass();
-    
-    // Play a two-tone chime (880Hz -> 1760Hz bell sequence)
-    const osc1 = ctx.createOscillator();
-    const gain1 = ctx.createGain();
-    osc1.type = "sine";
-    osc1.frequency.setValueAtTime(880, ctx.currentTime); // A5
-    osc1.frequency.exponentialRampToValueAtTime(1760, ctx.currentTime + 0.15); // A6
-    gain1.gain.setValueAtTime(0.4, ctx.currentTime);
-    gain1.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-    
-    osc1.connect(gain1);
-    gain1.connect(ctx.destination);
-    osc1.start(ctx.currentTime);
-    osc1.stop(ctx.currentTime + 0.6);
-
-    const osc2 = ctx.createOscillator();
-    const gain2 = ctx.createGain();
-    osc2.type = "triangle";
-    osc2.frequency.setValueAtTime(1320, ctx.currentTime + 0.15); // E6
-    gain2.gain.setValueAtTime(0, ctx.currentTime);
-    gain2.gain.setValueAtTime(0.3, ctx.currentTime + 0.15);
-    gain2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.7);
-
-    osc2.connect(gain2);
-    gain2.connect(ctx.destination);
-    osc2.start(ctx.currentTime + 0.15);
-    osc2.stop(ctx.currentTime + 0.7);
-  } catch (e) {
-    console.error("Failed to play audio alert", e);
-  }
+  posAudio.playFoodReadyBell();
 }
 
 const ORDER_CATEGORIES = [
@@ -506,6 +473,8 @@ export default function WaiterDashboard() {
   const [submittingOrder, setSubmittingOrder] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const knownReadyKotIdsRef = useRef<Set<string> | null>(null);
 
   // Waiter Personal Shift Stats
   const [showStats, setShowStats] = useState<boolean>(false);
@@ -681,6 +650,19 @@ export default function WaiterDashboard() {
       }).catch(() => {});
       // #endregion
       if (gen !== kotFetchGen.current) return;
+      const readyNow = live.filter((k) => k.status === "READY");
+      if (knownReadyKotIdsRef.current === null) {
+        knownReadyKotIdsRef.current = new Set(readyNow.map((k) => k.id));
+      } else {
+        const newlyReady = readyNow.filter((k) => !knownReadyKotIdsRef.current!.has(k.id));
+        if (newlyReady.length > 0) {
+          playPickupBeep();
+          const first = newlyReady[0];
+          const tblTag = first.tableNumber ? `Table ${first.tableNumber}` : "Pickup";
+          showPickupNotification(`🔔 Food Ready: ${tblTag} (KOT #${first.ticketNumber})!`);
+        }
+        knownReadyKotIdsRef.current = new Set(readyNow.map((k) => k.id));
+      }
       setMyKots(live);
     } catch (e) {
       console.error("Failed to fetch KOTs", e);
@@ -935,14 +917,21 @@ export default function WaiterDashboard() {
 
       if (
         (payload.topic === "kot.status_updated" && status === "READY") ||
-        (payload.topic === "order.status_updated" && stage === "FOOD_READY")
+        (payload.topic === "order.status_updated" && (stage === "READY" || stage === "FOOD_READY")) ||
+        (payload.topic === "table.status_updated" && (stage === "READY" || stage === "FOOD_READY"))
       ) {
         const ticketId = String(payload.data?.kotTicketId || payload.data?.orderId || "");
-        const msg = `Order/Ticket #${ticketId.slice(-4)} is READY at the pickup counter!`;
-        showPickupNotification(msg);
-        playPickupBeep();
-        if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-          new Notification("Kitchen: Order Ready", { body: msg, icon: undefined });
+        if (!ticketId || !knownReadyKotIdsRef.current?.has(ticketId)) {
+          if (ticketId) {
+            if (!knownReadyKotIdsRef.current) knownReadyKotIdsRef.current = new Set();
+            knownReadyKotIdsRef.current.add(ticketId);
+          }
+          const msg = `🔔 Food Ready for pickup (#${ticketId.slice(-4)})!`;
+          showPickupNotification(msg);
+          playPickupBeep();
+          if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+            new Notification("Kitchen: Order Ready", { body: msg, icon: undefined });
+          }
         }
       }
     },
@@ -1909,6 +1898,28 @@ export default function WaiterDashboard() {
             <span>💰</span>
             <span className="hidden sm:inline">Cash & Tips</span>
             <span className="sm:hidden">Cash</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !soundEnabled;
+              setSoundEnabled(next);
+              posAudio.setEnabled(next);
+              if (next) {
+                posAudio.unlockAudio();
+                posAudio.playFoodReadyBell();
+                showPickupNotification("🔔 Waiter Food Ready bell alerts enabled!");
+              }
+            }}
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold border transition whitespace-nowrap ${
+              soundEnabled
+                ? "bg-amber-950/40 text-amber-300 border-amber-500/30 hover:bg-amber-900/50"
+                : "bg-slate-800 text-slate-400 border-slate-700"
+            }`}
+            title="Toggle & test Food Ready bell notification"
+          >
+            {soundEnabled ? "🔔 Bell" : "🔕 Muted"}
           </button>
 
           <button

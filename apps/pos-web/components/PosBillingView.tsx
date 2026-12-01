@@ -16,6 +16,12 @@ import CustomerCrmModal, { CustomerData } from "./CustomerCrmModal";
 import PosDiscountModal from "./PosDiscountModal";
 import PosKeyboardShortcutsModal from "./PosKeyboardShortcutsModal";
 import { posAudio } from "../lib/posAudio";
+import {
+  printThermalReceipt,
+  printThermalKot,
+  formatOrderChannelLine,
+  formatReceiptDateParts,
+} from "../lib/posPrint";
 import { useChannelOperations } from "../lib/channelOperations";
 
 type PriceChannel = "DINE_IN" | "PARCEL" | "ZOMATO" | "SWIGGY";
@@ -58,6 +64,7 @@ interface CartItem {
 
 interface RunningOrderItem {
   id: string;
+  menuItemId?: string;
   menuItemName: string;
   quantity: number;
   unitPriceMinor: number;
@@ -162,6 +169,8 @@ export default function PosBillingView({
   const [outletName, setOutletName] = useState("");
   const [outletAddress, setOutletAddress] = useState("");
   const [outletGstin, setOutletGstin] = useState("");
+  const [outletFssai, setOutletFssai] = useState("");
+  const [channelOrderRef, setChannelOrderRef] = useState("");
 
   // Cart & Table Metadata
   const [tableNumber, setTableNumber] = useState(initialTable || "Select Table");
@@ -178,7 +187,7 @@ export default function PosBillingView({
     ticketNumber: string;
     status: string;
     createdAt: string;
-    items: Array<{ id: string; name: string; quantity: number; status: string }>;
+    items: Array<{ id: string; name: string; quantity: number; status: string; notes?: string | null }>;
   }>>([]);
   const [tableKitchenStage, setTableKitchenStage] = useState<string | null>(null);
 
@@ -245,7 +254,59 @@ export default function PosBillingView({
 
   // Modals & Feedback
   const [receiptModal, setReceiptModal] = useState<any | null>(null);
+  const [receiptFontSize, setReceiptFontSize] = useState<number>(16);
   const [kotFeedback, setKotFeedback] = useState<{ orderNumber: string; items: string[] } | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved = Number(localStorage.getItem("kapmeta_receipt_font_size"));
+      if ([12, 14, 16, 18].includes(saved)) setReceiptFontSize(saved);
+    } catch {}
+  }, []);
+
+  const handleChangeReceiptFontSize = (sz: number) => {
+    setReceiptFontSize(sz);
+    try {
+      localStorage.setItem("kapmeta_receipt_font_size", String(sz));
+    } catch {}
+  };
+
+  const printThermalBill = (bill: any, baseFontPx: number) => {
+    printThermalReceipt({
+      orderNumber: String(bill.orderNumber || "INV-001"),
+      statusHeader: "PAID",
+      outletName: bill.outletName || outletName,
+      outletGstin: bill.outletGstin || outletGstin,
+      outletAddress: bill.outletAddress || outletAddress,
+      fssaiNumber: bill.fssaiNumber || outletFssai,
+      tableNumber: bill.tableNumber,
+      orderType: bill.orderTypeLabel || (orderMode === "DINE_IN" ? "Dine In" : orderMode === "DELIVERY" ? "Delivery" : "Pick Up"),
+      orderChannel: bill.orderChannel,
+      channelOrderRef: bill.channelOrderRef,
+      cashierName: bill.cashierName || currentUser?.name || "biller",
+      tokenNumber: bill.tokenNumber,
+      customerName: bill.customerName,
+      customerPhone: bill.customerPhone,
+      createdAt: bill.createdAt || new Date().toISOString(),
+      items: (bill.items || []).map((it: any) => ({
+        name: it.name,
+        qty: Number(it.qty || 1),
+        unitPriceMinor: it.unitPrice !== undefined ? Number(it.unitPrice) : undefined,
+        priceMinor: Number(it.price || 0),
+      })),
+      totalSubtotalMinor: Number(bill.totalSubtotalMinor || 0),
+      discountMinor: Number(bill.discountMinor || 0),
+      discountReason: bill.discountReason,
+      cgstMinor: Number(bill.cgstMinor ?? Number(bill.taxMinor || 0) / 2),
+      sgstMinor: Number(bill.sgstMinor ?? Number(bill.taxMinor || 0) / 2),
+      roundOffMinor: Number(bill.roundOffMinor || 0),
+      grandTotalMinor: Number(bill.grandTotalMinor || 0),
+      paymentMethod: bill.paymentMethod || "Cash",
+      cashTenderedRupees: bill.cashTendered !== undefined ? Number(bill.cashTendered) : undefined,
+      changeDueRupees: bill.cashTendered !== undefined ? Number(bill.changeDue || 0) : undefined,
+      baseFontPx,
+    });
+  };
 
   // Enhancement States (Discount, CRM, Park/Recall, Multi-Agent A2A, Cash Tender, Hotkeys)
   const [isDiscountModalOpen, setIsDiscountModalOpen] = useState(false);
@@ -314,6 +375,15 @@ export default function PosBillingView({
   const [cancelReasonPreset, setCancelReasonPreset] = useState("Wrong Item Punched");
   const [cancelCustomReason, setCancelCustomReason] = useState("");
   const [cancellingItems, setCancellingItems] = useState(false);
+
+  // Multi-item replacement modal state (Cashier Only + Mandatory Reason, e.g. cold tea -> fresh hot tea)
+  const [showReplaceModal, setShowReplaceModal] = useState(false);
+  const [replaceSelections, setReplaceSelections] = useState<
+    Record<string, { selected: boolean; quantity: number; replacementMenuItemId: string }>
+  >({});
+  const [replaceReasonPreset, setReplaceReasonPreset] = useState("Item Became Cold / Needs Hot Remake");
+  const [replaceCustomReason, setReplaceCustomReason] = useState("");
+  const [replacingItems, setReplacingItems] = useState(false);
 
   // Item move modal state (Cashier Only + Mandatory Reason)
   const [moveTargetItem, setMoveTargetItem] = useState<RunningOrderItem | null>(null);
@@ -404,6 +474,94 @@ export default function PosBillingView({
       alert(err.message || "Failed to cancel selected items");
     } finally {
       setCancellingItems(false);
+    }
+  };
+
+  const handleOpenReplaceModal = (preselectedItemId?: string) => {
+    if (!isCashier && currentUser) {
+      alert("⚠️ Cashier Authorization Required: Only Cashiers or Managers can replace running items.");
+      return;
+    }
+    if (runningItems.length === 0) {
+      alert("No dispatched items available to replace.");
+      return;
+    }
+
+    const initialMap: Record<string, { selected: boolean; quantity: number; replacementMenuItemId: string }> = {};
+    runningItems.forEach((it) => {
+      const isSelected = preselectedItemId ? it.id === preselectedItemId : runningItems.length === 1;
+      initialMap[it.id] = {
+        selected: isSelected,
+        quantity: it.quantity,
+        replacementMenuItemId: "", // empty = Same Item (Fresh Remake, ₹0.00 extra)
+      };
+    });
+
+    setReplaceSelections(initialMap);
+    setReplaceReasonPreset("Item Became Cold / Needs Hot Remake");
+    setReplaceCustomReason("");
+    setShowReplaceModal(true);
+  };
+
+  const handleConfirmReplaceItems = async () => {
+    if (!activeOrder?.id) return;
+
+    const itemsToReplace = runningItems.filter(
+      (it) => replaceSelections[it.id]?.selected && (replaceSelections[it.id]?.quantity || 0) > 0
+    );
+
+    if (itemsToReplace.length === 0) {
+      alert("Please select at least one item to replace.");
+      return;
+    }
+
+    const finalReason = replaceReasonPreset === "Other" ? replaceCustomReason.trim() : replaceReasonPreset;
+    if (!finalReason) {
+      alert("Please enter a reason for replacement.");
+      return;
+    }
+    if (replaceReasonPreset === "Other" && !replaceCustomReason.trim()) {
+      alert("Please specify the detailed replacement reason in the notes field.");
+      return;
+    }
+
+    setReplacingItems(true);
+    try {
+      const payloadItems = itemsToReplace.map((item) => {
+        const sel = replaceSelections[item.id];
+        return {
+          orderItemId: item.id,
+          quantity: Math.min(item.quantity, Math.max(1, sel.quantity)),
+          replacementMenuItemId: sel.replacementMenuItemId || undefined,
+        };
+      });
+
+      const res = await authedFetch(`/orders/${activeOrder.id}/items/replace`, {
+        method: "POST",
+        body: JSON.stringify({
+          items: payloadItems,
+          reasonCode: replaceReasonPreset === "Other" ? "OTHER_REPLACE" : "CUSTOMER_REPLACEMENT",
+          reason: finalReason,
+          notes: replaceCustomReason.trim() || undefined,
+        }),
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || err.message || "Failed to replace selected items");
+      }
+
+      const data = await res.json().catch(() => ({}));
+      const count = Array.isArray(data.replacedItems) ? data.replacedItems.length : itemsToReplace.length;
+
+      setShowReplaceModal(false);
+      await loadActiveTableOrder();
+      await loadMenu();
+      alert(`✓ Replaced ${count} item(s). Fresh Replacement KOT dispatched to Kitchen!`);
+    } catch (err: any) {
+      alert(err.message || "Failed to replace selected items");
+    } finally {
+      setReplacingItems(false);
     }
   };
 
@@ -650,6 +808,7 @@ export default function PosBillingView({
       if (me?.outlet?.name) setOutletName(me.outlet.name);
       if (me?.outlet?.address) setOutletAddress(me.outlet.address);
       if (me?.outlet?.taxNumber) setOutletGstin(me.outlet.taxNumber);
+      if (me?.outlet?.fssaiNumber) setOutletFssai(me.outlet.fssaiNumber);
     });
     loadMenu();
     loadActiveTableOrder();
@@ -803,6 +962,7 @@ export default function PosBillingView({
                   setRunningItems(
                     activeOnly.map((it: any) => ({
                       id: it.id,
+                      menuItemId: it.menuItemId || it.menu_item_id || undefined,
                       menuItemName: it.menuItemName || it.item_name || it.name,
                       quantity: it.quantity,
                       unitPriceMinor: Number(it.unitPriceMinor || it.unitPrice || 0),
@@ -833,6 +993,7 @@ export default function PosBillingView({
                           id: ki.id,
                           name: ki.menuItem?.name || "Item",
                           quantity: ki.quantity,
+                          notes: ki.notes || null,
                           status: ki.servedAt ? "SERVED" : (ki.quantity === 0 || k.status === "CANCELLED" ? "CANCELLED" : k.status),
                         })),
                       }))
@@ -860,6 +1021,7 @@ export default function PosBillingView({
                     setRunningItems(
                       activeOnly.map((it: any) => ({
                         id: it.id,
+                        menuItemId: it.menuItemId || it.menu_item_id || undefined,
                         menuItemName: it.menuItemName || it.item_name || it.name,
                         quantity: it.quantity,
                         unitPriceMinor: Number(it.unitPriceMinor || it.unitPrice || 0),
@@ -942,110 +1104,19 @@ export default function PosBillingView({
   const handlePrintKotSlip = (kot: (typeof tableKots)[0]) => {
     authedFetch(`/kitchen/kot/${kot.id}/print`, { method: "POST" }).catch(() => {});
 
-    const printWindow = window.open("", "_blank", "width=380,height=550");
-    if (!printWindow) {
-      alert("Please allow popups to print KOT slips.");
-      return;
-    }
-
-    const itemsHtml = (kot.items || [])
-      .map(
-        (it) => `
-        <tr>
-          <td style="width: 32px; font-size: 14px; font-weight: 900; vertical-align: top; padding: 4px 0;">${it.quantity}x</td>
-          <td style="font-size: 13px; font-weight: 700; vertical-align: top; padding: 4px 0;">
-            ${it.name}
-          </td>
-        </tr>`
-      )
-      .join("");
-
-    const totalQty = (kot.items || []).reduce((sum, it) => sum + (it.quantity || 1), 0);
-    const orderTimeStr = kot.createdAt
-      ? new Date(kot.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true })
-      : new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true });
-    const orderDateStr = kot.createdAt
-      ? new Date(kot.createdAt).toLocaleDateString()
-      : new Date().toLocaleDateString();
-
-    const slipHtml = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="utf-8">
-        <title>KOT #${kot.ticketNumber}</title>
-        <style>
-          @page { size: 80mm auto; margin: 0; }
-          body {
-            width: 76mm;
-            margin: 2mm auto;
-            font-family: 'Courier New', Courier, monospace;
-            font-size: 13px;
-            line-height: 1.35;
-            color: #000;
-            background: #fff;
-          }
-          .center { text-align: center; }
-          .divider { border-top: 1px dashed #000; margin: 6px 0; }
-          .header-title { font-size: 16px; font-weight: 900; }
-          .kot-title { font-size: 14px; font-weight: 900; margin: 3px 0; }
-          .meta-row { display: flex; justify-content: space-between; font-size: 12px; margin: 2px 0; }
-          .item-table { width: 100%; border-collapse: collapse; margin-top: 4px; }
-          .item-table th { border-bottom: 1px dashed #000; padding: 4px 0; font-size: 12px; text-align: left; }
-          .footer-summary { display: flex; justify-content: space-between; font-size: 12px; font-weight: bold; margin-top: 6px; }
-        </style>
-      </head>
-      <body>
-        <div class="center">
-          <div class="header-title">HOTEL KAPILA</div>
-          <div class="kot-title">*** KITCHEN ORDER TICKET ***</div>
-        </div>
-        <div class="divider"></div>
-        <div class="meta-row">
-          <span>KOT #: <strong>${kot.ticketNumber}</strong></span>
-          <span><strong>${orderMode || "DINE IN"}</strong></span>
-        </div>
-        <div class="meta-row">
-          <span>Table/Tag: <strong>${tableNumber ? `Table ${tableNumber}` : "Direct"}</strong></span>
-          <span>Captain: <strong>${waiterName || "Staff"}</strong></span>
-        </div>
-        <div class="meta-row">
-          <span>Time: ${orderTimeStr}</span>
-          <span>Date: ${orderDateStr}</span>
-        </div>
-        <div class="divider"></div>
-        <table class="item-table">
-          <thead>
-            <tr>
-              <th style="width: 32px;">QTY</th>
-              <th>ITEM DESCRIPTION</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${itemsHtml}
-          </tbody>
-        </table>
-        <div class="divider"></div>
-        <div class="footer-summary">
-          <span>TOTAL ITEMS:</span>
-          <span>${totalQty}</span>
-        </div>
-        <div class="center" style="margin-top: 8px; font-size: 10px; color: #555;">
-          Kitchen Work Order • KapMeta POS
-        </div>
-        <script>
-          window.onload = function() {
-            window.print();
-            setTimeout(function() { window.close(); }, 800);
-          };
-        </script>
-      </body>
-      </html>
-    `;
-
-    printWindow.document.open();
-    printWindow.document.write(slipHtml);
-    printWindow.document.close();
+    printThermalKot({
+      ticketNumber: kot.ticketNumber,
+      outletName,
+      orderType: orderMode || "DINE IN",
+      tableOrTag: tableNumber ? `Table ${tableNumber}` : "Direct",
+      stationOrCaptainLabel: "Captain",
+      stationOrCaptainValue: waiterName || "Staff",
+      createdAt: kot.createdAt,
+      items: (kot.items || []).map((it) => ({
+        name: it.name,
+        quantity: it.quantity || 1,
+      })),
+    });
   };
 
   const handleVacateTable = async () => {
@@ -1315,9 +1386,32 @@ export default function PosBillingView({
     setProcessingOrder(true);
     try {
       const allDisplayItems = [
-        ...runningItems.map((r) => ({ name: r.menuItemName, qty: r.quantity, price: r.subtotalMinor })),
-        ...cart.map((c) => ({ name: c.item.name, qty: c.quantity, price: c.itemTotalMinor })),
+        ...runningItems.map((r) => ({
+          name: r.menuItemName,
+          qty: r.quantity,
+          unitPrice: r.unitPriceMinor,
+          price: r.subtotalMinor,
+        })),
+        ...cart.map((c) => ({
+          name: c.item.name,
+          qty: c.quantity,
+          unitPrice: c.item.priceMinor,
+          price: c.itemTotalMinor,
+        })),
       ];
+
+      const resolvedChannelLabel =
+        orderMode === "DINE_IN"
+          ? "Dine In"
+          : priceChannel === "SWIGGY"
+          ? "Swiggy"
+          : priceChannel === "ZOMATO"
+          ? "Zomato"
+          : orderMode === "DELIVERY"
+          ? "Delivery"
+          : "Pick Up";
+      const resolvedOrderTypeLabel =
+        orderMode === "DINE_IN" ? "Dine In" : orderMode === "DELIVERY" ? "Delivery" : "Pick Up";
 
       let orderNumber = activeOrder?.orderNumber || "INV-001";
 
@@ -1411,6 +1505,15 @@ export default function PosBillingView({
       setReceiptModal({
         orderNumber,
         tableNumber,
+        outletName,
+        outletGstin,
+        outletAddress,
+        fssaiNumber: outletFssai || null,
+        orderChannel: resolvedChannelLabel,
+        orderTypeLabel: resolvedOrderTypeLabel,
+        channelOrderRef: channelOrderRef.trim() || activeOrder?.externalOrderId || null,
+        cashierName: currentUser?.name || "biller",
+        tokenNumber: tableKots[0]?.ticketNumber || null,
         paymentMethod,
         totalSubtotalMinor,
         discountMinor,
@@ -1435,6 +1538,7 @@ export default function PosBillingView({
       setDiscountMinor(0);
       setDiscountReason("");
       setOrderComment("");
+      setChannelOrderRef("");
       setAdvanceOrderDetails(null);
 
       // Auto-clean any parked draft for this table upon successful settlement
@@ -1726,7 +1830,7 @@ export default function PosBillingView({
               onClick={() => {
                 if (!takeawayActive) return;
                 setOrderMode("PICKUP");
-                setPriceChannel("ZOMATO");
+                setPriceChannel("PARCEL");
                 setShowCustomerPanel(true);
               }}
               title={!takeawayActive ? "Takeaway & Direct Pickup is paused in Store Operations" : "Pick Up (Zomato / Swiggy Rates)"}
@@ -1803,10 +1907,40 @@ export default function PosBillingView({
                   </button>
                 </div>
               ) : (
-                <div className="petpooja-mode-badge-wrap">
-                  <span className="petpooja-mode-badge">
-                    {orderMode === "PICKUP" ? "Pick Up" : "Delivery"}
-                  </span>
+                <div className="petpooja-mode-badge-wrap" style={{ flexWrap: "wrap", gap: "4px" }}>
+                  {[
+                    { id: "PARCEL" as PriceChannel, label: orderMode === "PICKUP" ? "Pick Up" : "Direct" },
+                    { id: "SWIGGY" as PriceChannel, label: "Swiggy" },
+                    { id: "ZOMATO" as PriceChannel, label: "Zomato" },
+                  ].map((ch) => (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => setPriceChannel(ch.id)}
+                      style={{
+                        padding: "3px 8px",
+                        borderRadius: "4px",
+                        fontSize: "0.7rem",
+                        fontWeight: 800,
+                        cursor: "pointer",
+                        border:
+                          priceChannel === ch.id
+                            ? "1px solid #f59e0b"
+                            : "1px solid #334155",
+                        background:
+                          priceChannel === ch.id
+                            ? ch.id === "SWIGGY"
+                              ? "#fc8019"
+                              : ch.id === "ZOMATO"
+                              ? "#e23744"
+                              : "#2563eb"
+                            : "#0f172a",
+                        color: "#ffffff",
+                      }}
+                    >
+                      {ch.label}
+                    </button>
+                  ))}
                   <button
                     type="button"
                     className="captain-sub-chip"
@@ -1864,6 +1998,18 @@ export default function PosBillingView({
                     className="cust-input"
                   />
                 </div>
+                {orderMode !== "DINE_IN" && (
+                  <div className="cust-field-row">
+                    <label>Order ID:</label>
+                    <input
+                      type="text"
+                      value={channelOrderRef}
+                      onChange={(e) => setChannelOrderRef(e.target.value)}
+                      placeholder={`${priceChannel === "SWIGGY" ? "Swiggy" : priceChannel === "ZOMATO" ? "Zomato" : "Channel"} Ref / Order ID...`}
+                      className="cust-input"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Action Icons Column (Screenshot 2 right side: Copy, Calc, Tax, Discount, Trash) */}
@@ -2058,11 +2204,14 @@ export default function PosBillingView({
               </div>
             ) : (
               <>
-                {/* 1. Multi-KOT Status Strip + Running / Dispatched Ordered Items */}
-                {tableKots.length > 0 && (
+                {/* 1. Multi-KOT Status Strip (auto-hidden once KOT waves are SERVED) */}
+                {(() => {
+                  const activeRunningKots = tableKots.filter((k) => k.status !== "SERVED" && k.status !== "CANCELLED");
+                  if (activeRunningKots.length === 0) return null;
+                  return (
                   <div className="running-section-group">
                     <div className="running-section-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <span>🍳 RUNNING KOTS ({tableKots.length} {tableKots.length === 1 ? "Wave" : "Waves"})</span>
+                      <span>🍳 RUNNING KOTS ({activeRunningKots.length} {activeRunningKots.length === 1 ? "Wave" : "Waves"})</span>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                         {hasUnservedKots && (
                           <button
@@ -2087,7 +2236,7 @@ export default function PosBillingView({
                       </div>
                     </div>
 
-                    {tableKots.map((kot) => (
+                    {activeRunningKots.map((kot) => (
                       <div key={kot.id} className="kot-wave-card" style={{ margin: "4px 8px", background: "var(--bg-subtle, #f8fafc)", borderRadius: "6px", padding: "5px 8px", border: "1px solid var(--border, #e2e8f0)" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.75rem" }}>
                           <div>
@@ -2163,6 +2312,7 @@ export default function PosBillingView({
 
                         {(kot.items || []).map((kItem) => {
                           const isItemCancelled = Number(kItem.quantity || 0) === 0 || kItem.status === "CANCELLED" || kot.status === "CANCELLED";
+                          const isItemReplace = !isItemCancelled && Boolean(kItem.notes?.includes("REPLACE"));
                           return (
                             <div
                               key={kItem.id}
@@ -2178,7 +2328,8 @@ export default function PosBillingView({
                               }}
                             >
                               <span style={{ textDecoration: isItemCancelled ? "line-through" : "none", color: isItemCancelled ? "#94a3b8" : "inherit" }}>
-                                {Number(kItem.quantity || 0) > 0 ? `${kItem.quantity}x ` : ""}{kItem.name} {isItemCancelled ? "(Void)" : ""}
+                                {Number(kItem.quantity || 0) > 0 ? `${kItem.quantity}x ` : ""}{kItem.name}{" "}
+                                {isItemCancelled ? "(Void)" : isItemReplace ? <span style={{ color: "#b45309", fontWeight: 800, fontSize: "10px" }}>🔄 Replace</span> : ""}
                               </span>
                               <span
                                 style={{
@@ -2187,7 +2338,11 @@ export default function PosBillingView({
                                   color: isItemCancelled ? "#dc2626" : kItem.status === "SERVED" ? "#059669" : "#64748b",
                                 }}
                               >
-                                {isItemCancelled ? "❌ Cancelled" : kItem.status === "SERVED" ? "Served" : "In Kitchen"}
+                                {isItemCancelled
+                                  ? (kItem.notes?.includes("REPLACED") ? "🔄 Replaced" : "❌ Cancelled")
+                                  : kItem.status === "SERVED"
+                                  ? "Served"
+                                  : "In Kitchen"}
                               </span>
                             </div>
                           );
@@ -2195,7 +2350,8 @@ export default function PosBillingView({
                       </div>
                     ))}
                   </div>
-                )}
+                  );
+                })()}
 
                 {runningItems.length > 0 && (
                   <div className="running-section-group">
@@ -2203,10 +2359,31 @@ export default function PosBillingView({
                       <span style={{ fontWeight: 700 }}>
                         {tableKots.length > 0 ? "📋 ALL ORDERED ITEMS (Total Sent)" : "🍳 ORDERED ITEMS (Dispatched)"}
                       </span>
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                         <span style={{ fontWeight: 700, color: "var(--text-primary, #0f172a)" }}>
                           ₹{(runningSubtotalMinor / 100).toFixed(2)}
                         </span>
+                        <button
+                          type="button"
+                          className="btn-replace-items-header"
+                          onClick={() => handleOpenReplaceModal()}
+                          style={{
+                            background: "#fef3c7",
+                            color: "#b45309",
+                            border: "1px solid #f59e0b",
+                            borderRadius: "5px",
+                            padding: "3px 8px",
+                            fontSize: "11px",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "3px",
+                          }}
+                          title="Replace served/cold items with fresh remake or swap item"
+                        >
+                          🔄 Replace
+                        </button>
                         <button
                           type="button"
                           className="btn-cancel-items-header"
@@ -2234,7 +2411,26 @@ export default function PosBillingView({
                       <div key={rItem.id} className="cart-row running-row">
                         <div className="cart-col-item">
                           <span className="kot-tag">KOT</span>
-                          <span className="cart-item-name" title={rItem.menuItemName}>{rItem.menuItemName}</span>
+                          <span className="cart-item-name" title={rItem.notes ? `${rItem.menuItemName} — ${rItem.notes}` : rItem.menuItemName}>
+                            {rItem.menuItemName}
+                            {rItem.notes?.includes("REPLACE") && (
+                              <span
+                                style={{
+                                  marginLeft: "5px",
+                                  fontSize: "9.5px",
+                                  fontWeight: 800,
+                                  background: "#fef3c7",
+                                  color: "#92400e",
+                                  border: "1px solid #f59e0b",
+                                  borderRadius: "4px",
+                                  padding: "0px 4px",
+                                }}
+                                title={rItem.notes}
+                              >
+                                🔄 Replace
+                              </span>
+                            )}
+                          </span>
                         </div>
                         <div className="cart-col-check">
                           <span style={{ color: "#16a34a", fontSize: "0.75rem", fontWeight: 600 }}>✓ Sent</span>
@@ -2245,7 +2441,15 @@ export default function PosBillingView({
                         <div className="cart-col-price">
                           ₹{(rItem.subtotalMinor / 100).toFixed(2)}
                         </div>
-                        <div className="cart-col-actions">
+                        <div className="cart-col-actions" style={{ display: "flex", gap: "4px" }}>
+                          <button
+                            type="button"
+                            className="btn-item-action replace"
+                            onClick={() => handleOpenReplaceModal(rItem.id)}
+                            title="Replace this item (e.g. cold tea -> fresh hot tea)"
+                          >
+                            🔄 Replace
+                          </button>
                           <button
                             type="button"
                             className="btn-item-action move"
@@ -2716,92 +2920,192 @@ export default function PosBillingView({
       {receiptModal && (
         <div className="modal-backdrop" onClick={() => setReceiptModal(null)}>
           <div className="modal-dialog-card receipt-card" onClick={(e) => e.stopPropagation()}>
-            <div className="receipt-paper">
-              <div className="receipt-header">
-                <h3 style={{ margin: 0, fontWeight: 900 }}>{outletName.toUpperCase()}</h3>
-                <div style={{ fontSize: "0.75rem", color: "#64748b" }}>GSTIN: {outletGstin}</div>
-                <div style={{ fontSize: "0.75rem", color: "#64748b" }}>{outletAddress}</div>
-                <div className="receipt-divider">================================</div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8125rem", fontWeight: 700 }}>
-                  <span>Table: {receiptModal.tableNumber}</span>
-                  <span>Inv #{receiptModal.orderNumber}</span>
-                </div>
-                {receiptModal.customerName && (
-                  <div style={{ fontSize: "0.75rem", color: "#1e293b", textAlign: "left", marginTop: "2px" }}>
-                    Guest: <strong>{receiptModal.customerName}</strong> {receiptModal.customerPhone ? `(${receiptModal.customerPhone})` : ""}
-                  </div>
-                )}
-                <div style={{ fontSize: "0.75rem", color: "#64748b", textAlign: "left", marginTop: "2px" }}>
-                  Date: {new Date(receiptModal.createdAt).toLocaleString()}
-                </div>
-                <div className="receipt-divider">--------------------------------</div>
-              </div>
-
-              <div className="receipt-items-list">
-                {receiptModal.items.map((it: any, idx: number) => (
-                  <div key={idx} style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8125rem", padding: "3px 0" }}>
-                    <span>{it.qty}x {it.name}</span>
-                    <span style={{ fontWeight: 700 }}>₹{(it.price / 100).toFixed(2)}</span>
-                  </div>
+            {/* Billing Paper Font Size Selector */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 16px 0", gap: "8px" }}>
+              <span style={{ fontSize: "0.75rem", fontWeight: 700, color: "#cbd5e1" }}>🖨️ Paper Font Size:</span>
+              <div style={{ display: "flex", gap: "4px" }}>
+                {[
+                  { label: "S (12px)", val: 12 },
+                  { label: "M (14px)", val: 14 },
+                  { label: "L (16px)", val: 16 },
+                  { label: "XL (18px)", val: 18 },
+                ].map((opt) => (
+                  <button
+                    key={opt.val}
+                    type="button"
+                    onClick={() => handleChangeReceiptFontSize(opt.val)}
+                    style={{
+                      padding: "3px 8px",
+                      borderRadius: "5px",
+                      fontSize: "0.7rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      border: receiptFontSize === opt.val ? "1px solid #3b82f6" : "1px solid #334155",
+                      background: receiptFontSize === opt.val ? "#2563eb" : "#1e293b",
+                      color: receiptFontSize === opt.val ? "#ffffff" : "#cbd5e1",
+                    }}
+                  >
+                    {opt.label}
+                  </button>
                 ))}
               </div>
-
-              <div className="receipt-divider">--------------------------------</div>
-
-              <div className="receipt-totals">
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8125rem" }}>
-                  <span>Subtotal:</span>
-                  <span>₹{(receiptModal.totalSubtotalMinor / 100).toFixed(2)}</span>
-                </div>
-                {receiptModal.discountMinor > 0 && (
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8125rem", color: "#059669", fontWeight: 700 }}>
-                    <span>Discount ({receiptModal.discountReason || "Courtesy"}):</span>
-                    <span>-₹{(receiptModal.discountMinor / 100).toFixed(2)}</span>
-                  </div>
-                )}
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.75rem", color: "#64748b" }}>
-                  <span>CGST (2.5%):</span>
-                  <span>₹{((receiptModal.cgstMinor ?? receiptModal.taxMinor / 2) / 100).toFixed(2)}</span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.75rem", color: "#64748b" }}>
-                  <span>SGST (2.5%):</span>
-                  <span>₹{((receiptModal.sgstMinor ?? receiptModal.taxMinor / 2) / 100).toFixed(2)}</span>
-                </div>
-                <div className="receipt-divider">================================</div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "1.125rem", fontWeight: 900 }}>
-                  <span>GRAND TOTAL:</span>
-                  <span>₹{(receiptModal.grandTotalMinor / 100).toFixed(2)}</span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8125rem", color: "#16a34a", fontWeight: 700, marginTop: "4px" }}>
-                  <span>Paid via {receiptModal.paymentMethod}:</span>
-                  <span>₹{(receiptModal.grandTotalMinor / 100).toFixed(2)}</span>
-                </div>
-                {receiptModal.cashTendered !== undefined && (
-                  <>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8125rem", marginTop: "2px" }}>
-                      <span>Cash Tendered:</span>
-                      <span>₹{receiptModal.cashTendered.toFixed(2)}</span>
-                    </div>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.8125rem", color: "#059669", fontWeight: 700 }}>
-                      <span>Change Returned:</span>
-                      <span>₹{(receiptModal.changeDue || 0).toFixed(2)}</span>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <div className="receipt-footer" style={{ textAlign: "center", marginTop: "16px", fontSize: "0.75rem", color: "#64748b" }}>
-                <div>*** THANK YOU FOR DINING WITH US ***</div>
-                <div>Visit Again Soon!</div>
-              </div>
             </div>
+
+            {(() => {
+              const { dateStr, timeStr } = formatReceiptDateParts(receiptModal.createdAt);
+              const subFont = Math.max(11, receiptFontSize - 2);
+              const totalFont = receiptFontSize + 4;
+              const channelHeading = formatOrderChannelLine(
+                receiptModal.orderChannel,
+                receiptModal.channelOrderRef,
+                receiptModal.tableNumber
+              );
+              const totalQty = (receiptModal.items || []).reduce(
+                (s: number, it: any) => s + Number(it.qty || 1),
+                0
+              );
+              const roundOffVal = Number(receiptModal.roundOffMinor || 0) / 100;
+              const roundOffText = roundOffVal >= 0 ? `+${roundOffVal.toFixed(2)}` : roundOffVal.toFixed(2);
+              const channelBadge = receiptModal.orderChannel ? ` [${receiptModal.orderChannel}]` : "";
+
+              return (
+                <div className="receipt-paper" style={{ fontSize: `${receiptFontSize}px` }}>
+                  <div className="receipt-header">
+                    <div style={{ fontSize: `${subFont}px`, fontWeight: 900, letterSpacing: "1px" }}>PAID</div>
+                    <h3 style={{ margin: "2px 0 0", fontWeight: 900, fontSize: `${receiptFontSize + 3}px` }}>
+                      {(receiptModal.outletName || outletName || "KAPMETA POS").toUpperCase()}
+                    </h3>
+                    {(receiptModal.outletAddress || outletAddress) && (
+                      <div style={{ fontSize: `${subFont}px`, marginTop: "2px" }}>
+                        {receiptModal.outletAddress || outletAddress}
+                      </div>
+                    )}
+                    {(receiptModal.outletGstin || outletGstin) && (
+                      <div style={{ fontSize: `${subFont}px`, fontWeight: 700, marginTop: "2px" }}>
+                        GSTIN : {receiptModal.outletGstin || outletGstin}
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ borderTop: "1px solid #0f172a", margin: "6px 0" }} />
+                  <div style={{ fontSize: `${receiptFontSize}px`, fontWeight: 900 }}>{channelHeading}</div>
+                  {receiptModal.customerName && (
+                    <div style={{ fontSize: `${subFont}px`, fontWeight: 700, marginTop: "2px" }}>
+                      Name: {receiptModal.customerName} {receiptModal.customerPhone ? `(${receiptModal.customerPhone})` : ""}
+                    </div>
+                  )}
+
+                  <div style={{ borderTop: "1px solid #0f172a", margin: "6px 0" }} />
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px` }}>
+                    <span>
+                      Date: {dateStr}
+                      {timeStr ? <><br />{timeStr}</> : null}
+                    </span>
+                    <span style={{ fontWeight: 900 }}>
+                      {receiptModal.orderTypeLabel || receiptModal.orderChannel || "Dine In"}
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, marginTop: "3px" }}>
+                    <span>Cashier: {receiptModal.cashierName || currentUser?.name || "biller"}</span>
+                    <span>Bill No.: <strong>{receiptModal.orderNumber}</strong></span>
+                  </div>
+                  {receiptModal.tokenNumber && (
+                    <div style={{ fontSize: `${receiptFontSize}px`, fontWeight: 900, marginTop: "2px" }}>
+                      Token No.: {receiptModal.tokenNumber}
+                    </div>
+                  )}
+
+                  <div style={{ borderTop: "1px solid #0f172a", margin: "6px 0" }} />
+                  <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                    <thead>
+                      <tr style={{ borderBottom: "1px solid #0f172a", fontSize: `${subFont}px` }}>
+                        <th style={{ textAlign: "left", padding: "3px 2px" }}>Item</th>
+                        <th style={{ textAlign: "center", padding: "3px 2px" }}>Qty.</th>
+                        <th style={{ textAlign: "right", padding: "3px 2px" }}>Price</th>
+                        <th style={{ textAlign: "right", padding: "3px 2px" }}>Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(receiptModal.items || []).map((it: any, idx: number) => {
+                        const qty = Math.max(1, Number(it.qty || 1));
+                        const lineMinor = Number(it.price || 0);
+                        const unitMinor = it.unitPrice !== undefined ? Number(it.unitPrice) : Math.round(lineMinor / qty);
+                        return (
+                          <tr key={idx}>
+                            <td style={{ padding: "4px 4px 4px 0", fontSize: `${receiptFontSize}px`, fontWeight: 700, verticalAlign: "top" }}>{it.name}</td>
+                            <td style={{ padding: "4px", fontSize: `${receiptFontSize}px`, fontWeight: 700, textAlign: "center", verticalAlign: "top" }}>{qty}</td>
+                            <td style={{ padding: "4px", fontSize: `${receiptFontSize}px`, fontWeight: 700, textAlign: "right", whiteSpace: "nowrap", verticalAlign: "top" }}>{(unitMinor / 100).toFixed(2)}</td>
+                            <td style={{ padding: "4px 0 4px 4px", fontSize: `${receiptFontSize}px`, fontWeight: 700, textAlign: "right", whiteSpace: "nowrap", verticalAlign: "top" }}>{(lineMinor / 100).toFixed(2)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+
+                  <div style={{ borderTop: "1px solid #0f172a", margin: "6px 0" }} />
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${receiptFontSize}px`, fontWeight: 700 }}>
+                    <span>Total Qty: {totalQty}</span>
+                    <span>Sub Total &nbsp; {(receiptModal.totalSubtotalMinor / 100).toFixed(2)}</span>
+                  </div>
+                  {receiptModal.discountMinor > 0 && (
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, fontWeight: 700 }}>
+                      <span>Discount ({receiptModal.discountReason || "Courtesy"})</span>
+                      <span>-{(receiptModal.discountMinor / 100).toFixed(2)}</span>
+                    </div>
+                  )}
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, marginTop: "2px" }}>
+                    <span />
+                    <span>SGST 2.5% &nbsp;&nbsp; {((receiptModal.sgstMinor ?? receiptModal.taxMinor / 2) / 100).toFixed(2)}</span>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px` }}>
+                    <span />
+                    <span>CGST 2.5% &nbsp;&nbsp; {((receiptModal.cgstMinor ?? receiptModal.taxMinor / 2) / 100).toFixed(2)}</span>
+                  </div>
+
+                  <div style={{ borderTop: "1px solid #0f172a", margin: "6px 0" }} />
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px` }}>
+                    <span />
+                    <span>Round off &nbsp;&nbsp; {roundOffText}</span>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${totalFont}px`, fontWeight: 900, marginTop: "2px" }}>
+                    <span />
+                    <span>Grand Total &nbsp; ₹{(receiptModal.grandTotalMinor / 100).toFixed(2)}</span>
+                  </div>
+
+                  <div style={{ borderTop: "1px solid #0f172a", margin: "6px 0" }} />
+                  <div style={{ fontSize: `${subFont}px`, fontWeight: 700 }}>
+                    Paid via {receiptModal.paymentMethod}{channelBadge}
+                  </div>
+                  {receiptModal.cashTendered !== undefined && (
+                    <>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, marginTop: "2px" }}>
+                        <span>Cash Tendered:</span>
+                        <span>₹{receiptModal.cashTendered.toFixed(2)}</span>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, fontWeight: 700 }}>
+                        <span>Change Returned:</span>
+                        <span>₹{(receiptModal.changeDue || 0).toFixed(2)}</span>
+                      </div>
+                    </>
+                  )}
+
+                  <div style={{ borderTop: "1px dashed #0f172a", margin: "8px 0 6px" }} />
+                  <div className="receipt-footer" style={{ textAlign: "center", fontSize: `${subFont}px`, fontWeight: 700 }}>
+                    {(receiptModal.fssaiNumber || outletFssai) && (
+                      <div>FSSAI Lic No. {receiptModal.fssaiNumber || outletFssai}</div>
+                    )}
+                    <div>Thank You. Please Visit Again.</div>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="receipt-actions">
               <button
                 type="button"
                 className="btn-print-duplicate"
                 onClick={() => {
-                  window.print();
+                  printThermalBill(receiptModal, receiptFontSize);
                 }}
               >
                 🖨️ Print Receipt
@@ -3277,6 +3581,373 @@ export default function PosBillingView({
                       }}
                     >
                       {cancellingItems ? "Cancelling..." : `Confirm Cancellation (${totalCancelQty})`}
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* Cashier Multi-Item Replace Order Modal (Cold/Defective Remake or Swap) */}
+      {showReplaceModal && (
+        <div className="modal-backdrop" onClick={() => !replacingItems && setShowReplaceModal(false)}>
+          <div
+            className="modal-dialog"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "94%",
+              maxWidth: "600px",
+              padding: "22px",
+              background: "#ffffff",
+              color: "#0f172a",
+              borderRadius: "14px",
+              border: "1px solid #fde68a",
+              boxShadow: "0 25px 60px rgba(15, 23, 42, 0.35)",
+              maxHeight: "90vh",
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            {/* Modal Header */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #e2e8f0", paddingBottom: "12px" }}>
+              <div>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <span style={{ fontSize: "1.2rem" }}>🔄</span>
+                  <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 800, color: "#0f172a" }}>Replace Order / Remake Items</h3>
+                </div>
+                <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "3px" }}>
+                  Table: <strong style={{ color: "#0f172a" }}>{tableNumber}</strong> {activeOrder?.orderNumber ? `• Order #${activeOrder.orderNumber}` : ""} • Select items & quantities to replace and fire a fresh KOT
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowReplaceModal(false)}
+                disabled={replacingItems}
+                style={{ background: "#f1f5f9", border: "1px solid #e2e8f0", borderRadius: "6px", width: "30px", height: "30px", color: "#475569", cursor: "pointer", fontSize: "1rem", fontWeight: 700 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Scrollable Item List */}
+            <div style={{ flex: 1, overflowY: "auto", margin: "14px 0", paddingRight: "4px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", padding: "0 4px" }}>
+                <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "#475569" }}>
+                  DISPATCHED ITEMS ({runningItems.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allSelected = runningItems.every((it) => replaceSelections[it.id]?.selected);
+                    const next: Record<string, { selected: boolean; quantity: number; replacementMenuItemId: string }> = {};
+                    runningItems.forEach((it) => {
+                      next[it.id] = {
+                        selected: !allSelected,
+                        quantity: replaceSelections[it.id]?.quantity || it.quantity,
+                        replacementMenuItemId: replaceSelections[it.id]?.replacementMenuItemId || "",
+                      };
+                    });
+                    setReplaceSelections(next);
+                  }}
+                  style={{ background: "none", border: "none", color: "#d97706", fontSize: "0.75rem", fontWeight: 700, cursor: "pointer", padding: "2px 6px" }}
+                >
+                  {runningItems.every((it) => replaceSelections[it.id]?.selected) ? "Deselect All" : "Select All"}
+                </button>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                {runningItems.map((item) => {
+                  const sel = replaceSelections[item.id] || { selected: false, quantity: 1, replacementMenuItemId: "" };
+                  const uPrice = item.unitPriceMinor || (item.quantity > 0 ? Math.round(item.subtotalMinor / item.quantity) : 0);
+                  const isChecked = sel.selected;
+                  const replaceQty = Math.min(item.quantity, Math.max(1, sel.quantity || 1));
+                  const swapItem = sel.replacementMenuItemId ? catalog.find((c) => c.id === sel.replacementMenuItemId) : null;
+                  const newUnitPrice = swapItem ? swapItem.priceMinor : uPrice;
+                  const diffMinor = (newUnitPrice - uPrice) * replaceQty;
+
+                  return (
+                    <div
+                      key={item.id}
+                      style={{
+                        padding: "10px 12px",
+                        borderRadius: "10px",
+                        border: isChecked ? "1.5px solid #f59e0b" : "1px solid #e2e8f0",
+                        background: isChecked ? "#fffbeb" : "#f8fafc",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "8px",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+                        <label style={{ display: "flex", alignItems: "center", gap: "10px", cursor: "pointer", flex: 1 }}>
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) => {
+                              setReplaceSelections((prev) => ({
+                                ...prev,
+                                [item.id]: {
+                                  selected: e.target.checked,
+                                  quantity: prev[item.id]?.quantity || item.quantity,
+                                  replacementMenuItemId: prev[item.id]?.replacementMenuItemId || "",
+                                },
+                              }));
+                            }}
+                            style={{ width: "18px", height: "18px", accentColor: "#d97706", cursor: "pointer" }}
+                          />
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: "0.9rem", color: isChecked ? "#92400e" : "#0f172a" }}>
+                              {item.menuItemName}
+                            </div>
+                            <div style={{ fontSize: "0.75rem", color: "#64748b", marginTop: "2px" }}>
+                              Ordered: <strong style={{ color: "#334155" }}>{item.quantity}</strong> • Rate: ₹{(uPrice / 100).toFixed(2)}
+                              {isChecked && (
+                                <span style={{ marginLeft: "8px", color: diffMinor === 0 ? "#059669" : "#b45309", fontWeight: 700 }}>
+                                  {diffMinor === 0
+                                    ? "Extra Charge: ₹0.00 (Same Bill)"
+                                    : `Price Diff: ${diffMinor > 0 ? "+" : "-"}₹${(Math.abs(diffMinor) / 100).toFixed(2)}`}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </label>
+
+                        {isChecked ? (
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                            <button
+                              type="button"
+                              disabled={replaceQty <= 1 || replacingItems}
+                              onClick={() => {
+                                setReplaceSelections((prev) => ({
+                                  ...prev,
+                                  [item.id]: { ...sel, selected: true, quantity: Math.max(1, replaceQty - 1) },
+                                }));
+                              }}
+                              style={{
+                                width: "28px",
+                                height: "28px",
+                                borderRadius: "6px",
+                                border: "1px solid #cbd5e1",
+                                background: "#ffffff",
+                                fontSize: "1rem",
+                                fontWeight: 800,
+                                cursor: replaceQty <= 1 ? "not-allowed" : "pointer",
+                                color: "#334155",
+                              }}
+                            >
+                              −
+                            </button>
+                            <span style={{ minWidth: "24px", textAlign: "center", fontWeight: 800, fontSize: "0.9rem", color: "#b45309" }}>
+                              {replaceQty}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={replaceQty >= item.quantity || replacingItems}
+                              onClick={() => {
+                                setReplaceSelections((prev) => ({
+                                  ...prev,
+                                  [item.id]: { ...sel, selected: true, quantity: Math.min(item.quantity, replaceQty + 1) },
+                                }));
+                              }}
+                              style={{
+                                width: "28px",
+                                height: "28px",
+                                borderRadius: "6px",
+                                border: "1px solid #cbd5e1",
+                                background: "#ffffff",
+                                fontSize: "1rem",
+                                fontWeight: 800,
+                                cursor: replaceQty >= item.quantity ? "not-allowed" : "pointer",
+                                color: "#334155",
+                              }}
+                            >
+                              +
+                            </button>
+                            {item.quantity > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReplaceSelections((prev) => ({
+                                    ...prev,
+                                    [item.id]: { ...sel, selected: true, quantity: item.quantity },
+                                  }));
+                                }}
+                                style={{
+                                  padding: "3px 7px",
+                                  borderRadius: "4px",
+                                  border: "1px solid #fcd34d",
+                                  background: replaceQty === item.quantity ? "#fef3c7" : "#ffffff",
+                                  color: "#92400e",
+                                  fontSize: "10px",
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                All ({item.quantity})
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: "0.75rem", color: "#94a3b8", fontStyle: "italic" }}>Not selected</span>
+                        )}
+                      </div>
+
+                      {isChecked && (
+                        <div style={{ paddingLeft: "28px" }}>
+                          <label style={{ fontSize: "0.72rem", fontWeight: 700, color: "#78350f", display: "block", marginBottom: "3px" }}>
+                            Replacement Item (Keep Same for Fresh Hot Remake, or Swap Dish):
+                          </label>
+                          <select
+                            value={sel.replacementMenuItemId}
+                            onChange={(e) => {
+                              setReplaceSelections((prev) => ({
+                                ...prev,
+                                [item.id]: { ...sel, replacementMenuItemId: e.target.value },
+                              }));
+                            }}
+                            style={{
+                              width: "100%",
+                              padding: "6px 10px",
+                              borderRadius: "7px",
+                              background: "#ffffff",
+                              color: "#0f172a",
+                              border: "1px solid #fcd34d",
+                              fontSize: "0.8rem",
+                              fontWeight: 600,
+                              outline: "none",
+                            }}
+                          >
+                            <option value="">
+                              🔄 Fresh Remake — Same Item ({item.menuItemName}) [₹0.00 extra]
+                            </option>
+                            {catalog
+                              .filter((c) => c.id !== item.menuItemId)
+                              .map((c) => {
+                                const d = c.priceMinor - uPrice;
+                                const diffLabel = d === 0 ? "Same Price" : `${d > 0 ? "+" : "-"}₹${(Math.abs(d) / 100).toFixed(2)}`;
+                                return (
+                                  <option key={c.id} value={c.id}>
+                                    Swap → {c.name} (₹{(c.priceMinor / 100).toFixed(2)} | {diffLabel})
+                                  </option>
+                                );
+                              })}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Reason for Replacement Section */}
+            <div style={{ borderTop: "1px solid #e2e8f0", paddingTop: "12px", marginTop: "4px" }}>
+              <label style={{ fontSize: "0.8125rem", fontWeight: 700, color: "#334155", display: "block", marginBottom: "5px" }}>
+                Reason for Replacement <span style={{ color: "#d97706" }}>*</span>
+              </label>
+              <select
+                value={replaceReasonPreset}
+                onChange={(e) => setReplaceReasonPreset(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: "9px 12px",
+                  borderRadius: "8px",
+                  background: "#f8fafc",
+                  color: "#0f172a",
+                  border: "1px solid #cbd5e1",
+                  fontSize: "0.85rem",
+                  fontWeight: 600,
+                  outline: "none",
+                }}
+              >
+                <option value="Item Became Cold / Needs Hot Remake">Item Became Cold / Needs Fresh Hot Remake</option>
+                <option value="Spilled / Dropped on Table">Spilled / Dropped in Transit or on Table</option>
+                <option value="Food Quality / Taste Complaint">Taste / Salt / Spice Level Issue (Remake)</option>
+                <option value="Overcooked / Undercooked / Burnt">Overcooked / Undercooked / Burnt</option>
+                <option value="Wrong Item Served / Kitchen Mixup">Wrong Item Served / Kitchen Mixup</option>
+                <option value="Customer Requested Swap">Customer Requested Item Swap</option>
+                <option value="Other">Other (Specify in notes below)</option>
+              </select>
+
+              <div style={{ marginTop: "8px" }}>
+                <input
+                  type="text"
+                  placeholder="Chef instructions (e.g. Make piping hot, serve immediately)..."
+                  value={replaceCustomReason}
+                  onChange={(e) => setReplaceCustomReason(e.target.value)}
+                  style={{
+                    width: "100%",
+                    padding: "8px 12px",
+                    borderRadius: "8px",
+                    background: "#f8fafc",
+                    color: "#0f172a",
+                    border: "1px solid #cbd5e1",
+                    fontSize: "0.82rem",
+                    outline: "none",
+                    boxSizing: "border-box",
+                  }}
+                  required={replaceReasonPreset === "Other"}
+                />
+              </div>
+            </div>
+
+            {/* Bottom Actions & Summary */}
+            {(() => {
+              const selectedItems = runningItems.filter((it) => replaceSelections[it.id]?.selected);
+              const totalReplaceQty = selectedItems.reduce((sum, it) => sum + (replaceSelections[it.id]?.quantity || 1), 0);
+              const totalDiffMinor = selectedItems.reduce((sum, it) => {
+                const sel = replaceSelections[it.id];
+                const uPrice = it.unitPriceMinor || (it.quantity > 0 ? Math.round(it.subtotalMinor / it.quantity) : 0);
+                const swapItem = sel?.replacementMenuItemId ? catalog.find((c) => c.id === sel.replacementMenuItemId) : null;
+                const newPrice = swapItem ? swapItem.priceMinor : uPrice;
+                return sum + (newPrice - uPrice) * (sel?.quantity || 1);
+              }, 0);
+
+              return (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "16px", borderTop: "1px solid #e2e8f0", paddingTop: "12px", gap: "8px", flexWrap: "wrap" }}>
+                  <div>
+                    {selectedItems.length > 0 ? (
+                      <span style={{ fontSize: "0.82rem", fontWeight: 700, color: "#92400e" }}>
+                        Selected: {selectedItems.length} item{selectedItems.length > 1 ? "s" : ""} ({totalReplaceQty} qty) •{" "}
+                        {totalDiffMinor === 0
+                          ? "₹0.00 Extra (No Double Bill)"
+                          : `Bill Diff: ${totalDiffMinor > 0 ? "+" : "-"}₹${(Math.abs(totalDiffMinor) / 100).toFixed(2)}`}
+                      </span>
+                    ) : (
+                      <span style={{ fontSize: "0.78rem", color: "#64748b" }}>
+                        Select items to replace from above
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <button
+                      type="button"
+                      onClick={() => setShowReplaceModal(false)}
+                      disabled={replacingItems}
+                      style={{ padding: "8px 14px", borderRadius: "8px", background: "#f1f5f9", color: "#334155", border: "1px solid #cbd5e1", cursor: "pointer", fontWeight: 700, fontSize: "0.8125rem" }}
+                    >
+                      Keep As-Is
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmReplaceItems}
+                      disabled={replacingItems || selectedItems.length === 0}
+                      style={{
+                        padding: "8px 16px",
+                        borderRadius: "8px",
+                        background: selectedItems.length === 0 ? "#fcd34d" : "#d97706",
+                        color: "#ffffff",
+                        border: "none",
+                        cursor: selectedItems.length === 0 ? "not-allowed" : "pointer",
+                        fontWeight: 700,
+                        fontSize: "0.8125rem",
+                        boxShadow: selectedItems.length > 0 ? "0 2px 4px rgba(217, 119, 6, 0.35)" : "none",
+                      }}
+                    >
+                      {replacingItems ? "Dispatching..." : `🔄 Replace & Fire KOT (${totalReplaceQty})`}
                     </button>
                   </div>
                 </div>
@@ -4142,6 +4813,15 @@ export default function PosBillingView({
           background: rgba(239, 68, 68, 0.25);
           color: #fca5a5;
         }
+        .btn-item-action.replace {
+          background: rgba(245, 158, 11, 0.16);
+          color: #d97706;
+          border-color: rgba(245, 158, 11, 0.45);
+        }
+        .btn-item-action.replace:hover {
+          background: rgba(245, 158, 11, 0.28);
+          color: #b45309;
+        }
 
         /* Split and Advance Order Group */
         .split-advance-group {
@@ -4933,16 +5613,16 @@ export default function PosBillingView({
 
         /* Thermal Receipt Dialog */
         .receipt-card {
-          max-width: 380px;
+          max-width: 440px;
           background: var(--bg-card, #111c38);
           border: 1px solid var(--border-strong, #334155);
         }
         .receipt-paper {
-          background: #070d1e;
-          color: #f8fafc;
-          padding: 20px;
-          margin: 16px;
-          border: 1px dashed var(--border-strong, #334155);
+          background: #ffffff;
+          color: #0f172a;
+          padding: 18px;
+          margin: 14px;
+          border: 1px dashed #64748b;
           box-shadow: 0 4px 12px rgba(0,0,0,0.3);
           font-family: 'Courier New', Courier, monospace;
         }
@@ -4990,6 +5670,36 @@ export default function PosBillingView({
         }
         .btn-close-receipt:hover {
           background: var(--btn-alert-hover, #b91c1c);
+        }
+        @media print {
+          body {
+            background: #ffffff !important;
+            color: #000000 !important;
+          }
+          .modal-backdrop {
+            position: static !important;
+            background: #ffffff !important;
+          }
+          .receipt-card {
+            max-width: 100% !important;
+            background: #ffffff !important;
+            border: none !important;
+            box-shadow: none !important;
+          }
+          .receipt-paper {
+            background: #ffffff !important;
+            color: #000000 !important;
+            border: none !important;
+            box-shadow: none !important;
+            margin: 0 !important;
+            padding: 4mm !important;
+          }
+          .receipt-paper * {
+            color: #000000 !important;
+          }
+          .receipt-actions {
+            display: none !important;
+          }
         }
       `}</style>
     </div>

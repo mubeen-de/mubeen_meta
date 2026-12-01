@@ -3,9 +3,21 @@
 // GET /auth/me responses (apps/api/src/routes/auth.ts).
 import { useEffect, useState } from "react";
 
+function isLocalhostUrl(url: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url.trim());
+}
+
 export function getApiBase(): string {
   if (typeof window !== "undefined") {
-    if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
+    const savedLan = window.localStorage.getItem("kapmeta_lan_server_ip")?.trim();
+    if (savedLan && /^https?:\/\//i.test(savedLan) && !isLocalhostUrl(savedLan)) {
+      return savedLan.replace(/\/+$/, "");
+    }
+    const envUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
+    const browserIsRemote = window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1";
+    if (envUrl && !(browserIsRemote && isLocalhostUrl(envUrl))) {
+      return envUrl.replace(/\/+$/, "");
+    }
     return `${window.location.protocol}//${window.location.hostname}:4001`;
   }
   return process.env.NEXT_PUBLIC_API_URL || "http://localhost:4001";
@@ -13,7 +25,13 @@ export function getApiBase(): string {
 
 export function getWsBase(): string {
   if (typeof window !== "undefined") {
-    if (process.env.NEXT_PUBLIC_WS_URL) return process.env.NEXT_PUBLIC_WS_URL;
+    const apiBase = getApiBase();
+    if (apiBase.startsWith("https://")) {
+      return `${apiBase.replace(/^https:\/\//, "wss://")}/ws`;
+    }
+    if (apiBase.startsWith("http://")) {
+      return `${apiBase.replace(/^http:\/\//, "ws://")}/ws`;
+    }
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     return `${protocol}//${window.location.hostname}:4001/ws`;
   }
@@ -241,14 +259,59 @@ export async function switchOutlet(outletId: string): Promise<{ ok: true } | { o
   }
 }
 
+let refreshInFlight: Promise<string | null> | null = null;
+
+async function refreshAccessToken(): Promise<string | null> {
+  if (!isBrowser()) return null;
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const stored = getStoredSessionFull();
+      if (!stored?.refreshToken) return null;
+      const base = getApiBase();
+      const res = await fetch(`${base}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken: stored.refreshToken }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data?.accessToken) return null;
+      const updated: StoredSession = {
+        ...stored,
+        accessToken: data.accessToken,
+        expiresAt: data.expiresAt || stored.expiresAt,
+        sessionId: decodeSessionIdFromToken(data.accessToken) || stored.sessionId,
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      return data.accessToken as string;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
 export async function fetchMe(): Promise<MeResponse | null> {
   const session = getSession();
   if (!session) return null;
   try {
     const base = getApiBase();
-    const res = await fetch(`${base}/auth/me`, {
+    let res = await fetch(`${base}/auth/me`, {
       headers: { Authorization: `Bearer ${session.accessToken}` },
     });
+    if (res.status === 401) {
+      const refreshed = await refreshAccessToken();
+      if (refreshed) {
+        res = await fetch(`${base}/auth/me`, {
+          headers: { Authorization: `Bearer ${refreshed}` },
+        });
+      }
+    }
     if (!res.ok) return null;
     return (await res.json()) as MeResponse;
   } catch {
@@ -299,10 +362,19 @@ export async function authedFetch(url: string, options: RequestInit = {}): Promi
 
   const base = getApiBase();
   const finalUrl = url.startsWith("http://") || url.startsWith("https://") ? url : `${base}${url.startsWith("/") ? "" : "/"}${url}`;
-  const res = await fetch(finalUrl, { ...options, headers });
+  let res = await fetch(finalUrl, { ...options, headers });
 
   if (res.status === 401) {
-    if (isBrowser()) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
+      headers.set("Authorization", `Bearer ${refreshed}`);
+      res = await fetch(finalUrl, { ...options, headers });
+    }
+  }
+
+  if (res.status === 401) {
+    const errPayload = await res.clone().json().catch(() => ({}));
+    if (isBrowser() && errPayload?.error === "SESSION_TERMINATED") {
       window.localStorage.removeItem(STORAGE_KEY);
       window.location.href = "/login?reason=session_transferred";
     }

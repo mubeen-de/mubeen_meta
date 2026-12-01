@@ -176,6 +176,7 @@ model MenuCategory {
   description        String?
   sortOrder          Int        @default(0) @map("sort_order")
   isActive           Boolean    @default(true) @map("is_active")
+  station_id         String?    @map("station_id") @db.Uuid
   createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   menuItems          MenuItem[]

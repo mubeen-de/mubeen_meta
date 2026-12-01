@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import { authedFetch } from "../lib/auth";
+import { posAudio } from "../lib/posAudio";
+import { printThermalKot } from "../lib/posPrint";
 
 export interface KotItemLine {
   id: string;
@@ -30,6 +32,7 @@ export interface KotCardData {
 
 export interface KapMetaKotViewProps {
   initialTickets?: KotCardData[];
+  incomingAlert?: string | null;
   onMarkFoodReady?: (kotId: string) => void;
   onUpdateStatus?: (kotId: string, toStatus: "PREPARING" | "READY" | "SERVED") => void;
   onBackToPos?: () => void;
@@ -76,6 +79,7 @@ function playKitchenReadyChime() {
 
 export default function KapMetaKotView({
   initialTickets = [],
+  incomingAlert = null,
   onMarkFoodReady,
   onUpdateStatus,
   onBackToPos,
@@ -119,6 +123,18 @@ export default function KapMetaKotView({
   const [channelFilter, setChannelFilter] = useState<string>("ALL");
   const [showFilterDropdown, setShowFilterDropdown] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [showLanUrlsModal, setShowLanUrlsModal] = useState(false);
+
+  useEffect(() => {
+    if (!incomingAlert) return;
+    const cleanText = incomingAlert.replace(/\s*\(\d{10,}\)\s*$/, "");
+    setToastMessage(cleanText);
+    const t = setTimeout(() => setToastMessage(null), 4000);
+    return () => clearTimeout(t);
+  }, [incomingAlert]);
+  const [lanUrlsData, setLanUrlsData] = useState<{ primaryIp: string | null; ips: string[]; interfaces?: Array<{ name: string; address: string; isWlan: boolean }> } | null>(null);
+  const [copiedTvUrl, setCopiedTvUrl] = useState<string | null>(null);
 
   // Determine active department from query param
   const rawStation = (router.query.station || router.query.stationId || "").toString().toLowerCase();
@@ -289,112 +305,20 @@ export default function KapMetaKotView({
   const handlePrintKot = (card: KotCardData) => {
     authedFetch(`/kitchen/kot/${card.id}/print`, { method: "POST" }).catch(() => {});
 
-    const printWindow = window.open("", "_blank", "width=380,height=550");
-    if (!printWindow) {
-      alert("Please allow popups to print KOT slips.");
-      return;
-    }
-
-    const itemsHtml = card.items
-      .map(
-        (it) => `
-        <tr>
-          <td style="width: 32px; font-size: 14px; font-weight: 900; vertical-align: top; padding: 4px 0;">${it.quantity}x</td>
-          <td style="font-size: 13px; font-weight: 700; vertical-align: top; padding: 4px 0;">
-            ${it.name}
-            ${it.seatNumber ? `<span style="font-size: 10px; color: #475569; font-weight: 600;"> [Seat #${it.seatNumber}]</span>` : ""}
-            ${it.notes ? `<div style="font-size: 11px; font-weight: 600; color: #dc2626; margin-top: 2px;">↳ ${it.notes}</div>` : ""}
-          </td>
-        </tr>`
-      )
-      .join("");
-
-    const totalQty = card.items.reduce((sum, it) => sum + (it.quantity || 1), 0);
-    const orderTimeStr = card.createdAt
-      ? new Date(card.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true })
-      : new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true });
-    const orderDateStr = card.createdAt
-      ? new Date(card.createdAt).toLocaleDateString()
-      : new Date().toLocaleDateString();
-
-    const slipHtml = `
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <meta charset="utf-8">
-        <title>KOT #${card.kotNo}</title>
-        <style>
-          @page { size: 80mm auto; margin: 0; }
-          body {
-            width: 76mm;
-            margin: 2mm auto;
-            font-family: 'Courier New', Courier, monospace;
-            font-size: 13px;
-            line-height: 1.35;
-            color: #000;
-            background: #fff;
-          }
-          .center { text-align: center; }
-          .divider { border-top: 1px dashed #000; margin: 6px 0; }
-          .header-title { font-size: 16px; font-weight: 900; }
-          .kot-title { font-size: 14px; font-weight: 900; margin: 3px 0; }
-          .meta-row { display: flex; justify-content: space-between; font-size: 12px; margin: 2px 0; }
-          .item-table { width: 100%; border-collapse: collapse; margin-top: 4px; }
-          .item-table th { border-bottom: 1px dashed #000; padding: 4px 0; font-size: 12px; text-align: left; }
-          .footer-summary { display: flex; justify-content: space-between; font-size: 12px; font-weight: bold; margin-top: 6px; }
-        </style>
-      </head>
-      <body>
-        <div class="center">
-          <div class="header-title">HOTEL KAPILA</div>
-          <div class="kot-title">*** KITCHEN ORDER TICKET ***</div>
-        </div>
-        <div class="divider"></div>
-        <div class="meta-row">
-          <span>KOT #: <strong>${card.kotNo}</strong></span>
-          <span><strong>${card.orderTypeDisplay || card.orderType || "DINE IN"}</strong></span>
-        </div>
-        <div class="meta-row">
-          <span>Table/Tag: <strong>${card.orderTag || "Walk-In"}</strong></span>
-          <span>Station: <strong>${card.biller || "Kitchen"}</strong></span>
-        </div>
-        <div class="meta-row">
-          <span>Time: ${orderTimeStr}</span>
-          <span>Date: ${orderDateStr}</span>
-        </div>
-        <div class="divider"></div>
-        <table class="item-table">
-          <thead>
-            <tr>
-              <th style="width: 32px;">QTY</th>
-              <th>ITEM DESCRIPTION</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${itemsHtml}
-          </tbody>
-        </table>
-        <div class="divider"></div>
-        <div class="footer-summary">
-          <span>TOTAL ITEMS:</span>
-          <span>${totalQty}</span>
-        </div>
-        <div class="center" style="margin-top: 8px; font-size: 10px; color: #555;">
-          Kitchen Work Order • KapMeta POS
-        </div>
-        <script>
-          window.onload = function() {
-            window.print();
-            setTimeout(function() { window.close(); }, 800);
-          };
-        </script>
-      </body>
-      </html>
-    `;
-
-    printWindow.document.open();
-    printWindow.document.write(slipHtml);
-    printWindow.document.close();
+    printThermalKot({
+      ticketNumber: card.kotNo,
+      orderType: card.orderTypeDisplay || card.orderType || "DINE IN",
+      tableOrTag: card.orderTag || "Walk-In",
+      stationOrCaptainLabel: "Station",
+      stationOrCaptainValue: card.biller || "Kitchen",
+      createdAt: card.createdAt,
+      items: card.items.map((it) => ({
+        name: it.name,
+        quantity: it.quantity || 1,
+        notes: it.notes,
+        seatNumber: it.seatNumber,
+      })),
+    });
   };
 
   // Filtered tickets
@@ -506,6 +430,35 @@ export default function KapMetaKotView({
         </div>
 
         <div className="nav-controls-right">
+          {/* Audio Alert Toggle & Speaker Unlock */}
+          <button
+            type="button"
+            onClick={() => {
+              const next = !soundEnabled;
+              setSoundEnabled(next);
+              posAudio.setEnabled(next);
+              if (next) {
+                posAudio.unlockAudio();
+                posAudio.playNewKotAlert();
+                setToastMessage("🔔 Kitchen KOT Sound Alerts Enabled!");
+                setTimeout(() => setToastMessage(null), 2500);
+              }
+            }}
+            style={{
+              background: soundEnabled ? "#dcfce7" : "#f1f5f9",
+              color: soundEnabled ? "#166534" : "#64748b",
+              border: soundEnabled ? "1px solid #86efac" : "1px solid #cbd5e1",
+              borderRadius: "6px",
+              padding: "4px 10px",
+              fontSize: "11px",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+            title="Toggle & test audio alert when new orders arrive in KOT"
+          >
+            {soundEnabled ? "🔔 Sound ON" : "🔕 Sound OFF"}
+          </button>
+
           {/* New View | Old View Segmented Switcher */}
           <div className="view-mode-segmented-pill">
             <button
@@ -559,6 +512,21 @@ export default function KapMetaKotView({
           })}
         </div>
         <div className="dept-controls-right">
+          <button
+            type="button"
+            className="tv-launcher-btn"
+            onClick={() => {
+              setShowLanUrlsModal(true);
+              authedFetch("/system/network-ip")
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d) => { if (d) setLanUrlsData(d); })
+                .catch(() => {});
+            }}
+            style={{ background: "#0369a1", borderColor: "#0284c7" }}
+            title="View LAN / Wi-Fi URLs to open on Kitchen TVs and Waiter Tablets"
+          >
+            📶 TV & Tablet IP URLs
+          </button>
           <button
             type="button"
             className="tv-launcher-btn"
@@ -1135,6 +1103,23 @@ export default function KapMetaKotView({
                         >
                           📱 {card.tabletName || "Tablet 1"}
                         </span>
+                        {card.status !== "CANCELLED" &&
+                          card.items.some((it) => it.quantity > 0 && it.notes?.includes("REPLACE")) && (
+                            <span
+                              style={{
+                                background: "#fef3c7",
+                                color: "#92400e",
+                                border: "1.5px solid #f59e0b",
+                                borderRadius: "4px",
+                                padding: "2px 7px",
+                                fontSize: "0.7rem",
+                                fontWeight: 800,
+                              }}
+                              title="Priority replacement remake requested by customer/cashier"
+                            >
+                              🔄 REPLACE
+                            </span>
+                          )}
                       </div>
                       {card.createdAt && (
                         <span
@@ -1222,9 +1207,21 @@ export default function KapMetaKotView({
                                 marginTop: "3px",
                                 fontSize: "11px",
                                 fontWeight: 700,
-                                color: it.notes.includes("CANCEL") ? "#991b1b" : "#9a3412",
-                                background: it.notes.includes("CANCEL") ? "#fee2e2" : "#ffedd5",
-                                border: it.notes.includes("CANCEL") ? "1px solid #f87171" : "1px solid #fdba74",
+                                color: it.notes.includes("CANCEL")
+                                  ? "#991b1b"
+                                  : it.notes.includes("REPLACE")
+                                  ? "#92400e"
+                                  : "#9a3412",
+                                background: it.notes.includes("CANCEL")
+                                  ? "#fee2e2"
+                                  : it.notes.includes("REPLACE")
+                                  ? "#fef3c7"
+                                  : "#ffedd5",
+                                border: it.notes.includes("CANCEL")
+                                  ? "1px solid #f87171"
+                                  : it.notes.includes("REPLACE")
+                                  ? "1.5px solid #f59e0b"
+                                  : "1px solid #fdba74",
                                 borderRadius: "4px",
                                 padding: "2px 7px",
                                 display: "inline-block",
@@ -1234,6 +1231,8 @@ export default function KapMetaKotView({
                             >
                               {it.notes.includes("CANCEL") ? (
                                 <span>🚨 <strong style={{ color: "#dc2626" }}>CANCELLED:</strong> {it.notes}</span>
+                              ) : it.notes.includes("REPLACE") ? (
+                                <span>🔄 <strong style={{ color: "#b45309" }}>REPLACEMENT:</strong> {it.notes}</span>
                               ) : (
                                 <span>💬 <span style={{ textDecoration: "underline" }}>Chef Note:</span> {it.notes}</span>
                               )}
@@ -1314,6 +1313,121 @@ export default function KapMetaKotView({
           </div>
         )}
       </div>
+
+      {/* TV & Tablet LAN / Wi-Fi URLs Modal */}
+      {showLanUrlsModal && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.72)",
+            backdropFilter: "blur(4px)",
+            zIndex: 9999,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "16px",
+          }}
+          onClick={() => setShowLanUrlsModal(false)}
+        >
+          <div
+            style={{
+              background: "#ffffff",
+              color: "#0f172a",
+              borderRadius: "14px",
+              border: "1px solid #cbd5e1",
+              boxShadow: "0 25px 60px rgba(15, 23, 42, 0.35)",
+              width: "100%",
+              maxWidth: "580px",
+              padding: "20px",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #e2e8f0", paddingBottom: "10px" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800 }}>📶 Kitchen TV & Tablet LAN / Wi-Fi Access URLs</h3>
+                <p style={{ margin: "3px 0 0 0", fontSize: "0.75rem", color: "#64748b" }}>
+                  Open these URLs in the browser on your Smart TVs, Kitchen Displays, and Waiter Tablets on the same Wi-Fi/router.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLanUrlsModal(false)}
+                style={{ background: "#f1f5f9", border: "1px solid #cbd5e1", borderRadius: "6px", width: "28px", height: "28px", fontWeight: 700, cursor: "pointer" }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {(() => {
+              const hostIp = lanUrlsData?.primaryIp || (typeof window !== "undefined" ? window.location.hostname : "localhost");
+              const base = `http://${hostIp}:4444`;
+              const entries = [
+                { title: "📺 Master Kitchen Display (All Stations)", url: `${base}/kitchen` },
+                { title: "🥢 TV 1: Chinese Kitchen", url: `${base}/kitchen?station=chinese` },
+                { title: "☕ TV 2: Continental & Cafe", url: `${base}/kitchen?station=cafe` },
+                { title: "🍛 TV 3: Indian & Tandoor", url: `${base}/kitchen?station=indian` },
+                { title: "🥞 TV 4: South Indian & Pantry", url: `${base}/kitchen?station=south` },
+                { title: "🍽️ Waiter Tablet Order App", url: `${base}/waiter` },
+                { title: "💳 Cashier / Main POS Terminal", url: `${base}/` },
+              ];
+              return (
+                <div style={{ marginTop: "14px", display: "flex", flexDirection: "column", gap: "8px" }}>
+                  {lanUrlsData?.interfaces && lanUrlsData.interfaces.length > 0 && (
+                    <div style={{ fontSize: "0.74rem", background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "7px", padding: "7px 10px", color: "#1e3a8a" }}>
+                      <strong>Detected Host IPs:</strong>{" "}
+                      {lanUrlsData.interfaces.map((i) => `${i.isWlan ? "📶 Wi-Fi" : "🔌 LAN"} ${i.address} (${i.name})`).join(" • ")}
+                    </div>
+                  )}
+                  {entries.map((row) => (
+                    <div
+                      key={row.url}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        gap: "8px",
+                        padding: "8px 10px",
+                        borderRadius: "8px",
+                        background: "#f8fafc",
+                        border: "1px solid #e2e8f0",
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#0f172a" }}>{row.title}</div>
+                        <code style={{ fontSize: "0.74rem", color: "#0369a1" }}>{row.url}</code>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(row.url).catch(() => {});
+                          setCopiedTvUrl(row.url);
+                          setTimeout(() => setCopiedTvUrl(null), 1500);
+                        }}
+                        style={{
+                          padding: "5px 10px",
+                          borderRadius: "6px",
+                          border: "1px solid #0284c7",
+                          background: copiedTvUrl === row.url ? "#059669" : "#0369a1",
+                          color: "#ffffff",
+                          fontSize: "0.72rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {copiedTvUrl === row.url ? "✓ Copied" : "Copy URL"}
+                      </button>
+                    </div>
+                  ))}
+                  <div style={{ fontSize: "0.72rem", color: "#475569", marginTop: "4px", background: "#fffbeb", border: "1px solid #fde68a", padding: "7px 10px", borderRadius: "7px" }}>
+                    <strong>Note:</strong> If external devices cannot connect over Wi-Fi/LAN, run <code>Setup_LAN_Access.bat</code> once as Administrator on this host PC to open Windows Firewall ports <code>80, 4001, 4444</code>.
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
 
       <style jsx>{`
         .kapmeta-kot-view-root {

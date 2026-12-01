@@ -1,3 +1,4 @@
+try { require('dotenv').config(); } catch (_) {}
 const { Client } = require('pg');
 const { execSync } = require('child_process');
 const path = require('path');

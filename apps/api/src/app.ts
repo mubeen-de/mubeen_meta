@@ -81,17 +81,42 @@ export function createApp(): Express {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const os = require('os');
       const nets = os.networkInterfaces();
-      const ips: string[] = [];
+      const interfaces: Array<{ name: string; address: string; isWlan: boolean }> = [];
       for (const name of Object.keys(nets)) {
+        const lower = name.toLowerCase();
+        if (lower.includes('vethernet') || lower.includes('wsl') || lower.includes('vmware') || lower.includes('virtualbox') || lower.includes('loopback')) {
+          continue;
+        }
+        const isWlan = lower.includes('wi-fi') || lower.includes('wifi') || lower.includes('wlan') || lower.includes('wireless');
         for (const net of nets[name] || []) {
-          if (net.family === 'IPv4' && !net.internal) {
-            ips.push(net.address);
+          if (net.family === 'IPv4' && !net.internal && !net.address.startsWith('169.254.')) {
+            interfaces.push({ name, address: net.address, isWlan });
           }
         }
       }
-      res.json({ ips, primaryIp: ips[0] || null });
+      interfaces.sort((a, b) => Number(b.isWlan) - Number(a.isWlan));
+      const ips = interfaces.map((i) => i.address);
+      const primaryIp = ips[0] || null;
+      const posBase = primaryIp ? `http://${primaryIp}:4444` : null;
+      res.json({
+        ips,
+        primaryIp,
+        interfaces,
+        urls: posBase
+          ? {
+              pos: posBase,
+              waiter: `${posBase}/waiter`,
+              kitchenMaster: `${posBase}/kitchen`,
+              kitchenChinese: `${posBase}/kitchen?station=chinese`,
+              kitchenCafe: `${posBase}/kitchen?station=cafe`,
+              kitchenIndian: `${posBase}/kitchen?station=indian`,
+              kitchenSouth: `${posBase}/kitchen?station=south`,
+              admin: `${posBase}/admin`,
+            }
+          : null,
+      });
     } catch {
-      res.json({ ips: [], primaryIp: null });
+      res.json({ ips: [], primaryIp: null, interfaces: [], urls: null });
     }
   });
 

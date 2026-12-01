@@ -6,7 +6,22 @@ class PosAudioFeedback {
   private enabled: boolean = true;
 
   constructor() {
-    // Lazy initialized on first user interaction to satisfy browser autoplay policies
+    // Auto-unlock Web Audio API on first user gesture so Kitchen TVs & Waiter Tablets play alerts reliably
+    if (typeof window !== "undefined") {
+      const unlock = () => {
+        this.unlockAudio();
+      };
+      window.addEventListener("pointerdown", unlock, { once: true, passive: true });
+      window.addEventListener("touchstart", unlock, { once: true, passive: true });
+      window.addEventListener("keydown", unlock, { once: true, passive: true });
+    }
+  }
+
+  public unlockAudio() {
+    const ctx = this.initContext();
+    if (ctx && ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
   }
 
   private initContext() {
@@ -134,6 +149,57 @@ class PosAudioFeedback {
         gain.connect(ctx.destination);
         osc.start(startTime);
         osc.stop(startTime + 0.24);
+      });
+    } catch {}
+  }
+
+  // Kitchen Display alert when a new order / replacement KOT arrives
+  public playNewKotAlert() {
+    if (!this.enabled) return;
+    try {
+      const ctx = this.initContext();
+      if (!ctx) return;
+      const notes = [783.99, 987.77, 1174.66, 1567.98]; // G5 -> B5 -> D6 -> G6
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        const startTime = ctx.currentTime + idx * 0.09;
+        osc.frequency.setValueAtTime(freq, startTime);
+        gain.gain.setValueAtTime(0.28, startTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.26);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(startTime);
+        osc.stop(startTime + 0.28);
+      });
+    } catch {}
+  }
+
+  // Waiter pickup bell when kitchen marks food READY
+  public playFoodReadyBell() {
+    if (!this.enabled) return;
+    try {
+      const ctx = this.initContext();
+      if (!ctx) return;
+      // Double service bell ring: A5 -> E6 -> A6
+      const sequence = [
+        { freq: 880, offset: 0, dur: 0.35 },
+        { freq: 1318.51, offset: 0.12, dur: 0.38 },
+        { freq: 1760, offset: 0.24, dur: 0.45 },
+      ];
+      sequence.forEach(({ freq, offset, dur }) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        const startTime = ctx.currentTime + offset;
+        osc.frequency.setValueAtTime(freq, startTime);
+        gain.gain.setValueAtTime(0.32, startTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(startTime);
+        osc.stop(startTime + dur + 0.02);
       });
     } catch {}
   }
