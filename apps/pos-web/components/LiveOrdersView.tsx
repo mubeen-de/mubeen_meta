@@ -441,7 +441,17 @@ export default function LiveOrdersView({ onOpenOrder }: LiveOrdersViewProps) {
               const notesText = ord.items.map((it) => it.notes).filter(Boolean).join(" • ");
 
               return (
-                <div key={ord.id} className={`lv-card theme-${bucket.toLowerCase()}`}>
+                <div
+                  key={ord.id}
+                  className={`lv-card theme-${bucket.toLowerCase()}`}
+                  style={!ord.isPaid ? { cursor: "pointer" } : undefined}
+                  onClick={() => {
+                    if (!ord.isPaid) {
+                      router.push(`/?orderId=${encodeURIComponent(ord.id)}`);
+                    }
+                  }}
+                  title={!ord.isPaid ? "Click to open in Cashier POS & Settle Payment" : undefined}
+                >
                   {/* Card Colored Header */}
                   <div className={`lv-card-head head-${bucket.toLowerCase()}`}>
                     <div className="lv-head-left">
@@ -527,7 +537,7 @@ export default function LiveOrdersView({ onOpenOrder }: LiveOrdersViewProps) {
                   )}
 
                   {/* Footer Actions */}
-                  <div className="lv-card-foot">
+                  <div className="lv-card-foot" onClick={(e) => e.stopPropagation()}>
                     <div className="lv-foot-left">
                       <span className="lv-amount-pill">{totalRupees}</span>
                       <button
@@ -541,6 +551,17 @@ export default function LiveOrdersView({ onOpenOrder }: LiveOrdersViewProps) {
                     </div>
 
                     <div className="lv-foot-actions">
+                      {!ord.isPaid && (
+                        <button
+                          type="button"
+                          className="lv-btn-action"
+                          style={{ background: "#16a34a" }}
+                          onClick={() => router.push(`/?orderId=${encodeURIComponent(ord.id)}`)}
+                          title="Open in Cashier POS to Settle Amount"
+                        >
+                          💳 Settle
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="lv-btn-info"

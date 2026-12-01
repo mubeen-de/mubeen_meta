@@ -76,6 +76,7 @@ interface RunningOrderItem {
 interface PosBillingViewProps {
   initialTable?: string;
   initialTableId?: string;
+  initialOrderId?: string;
   initialMode?: "DINE_IN" | "DELIVERY" | "PICKUP";
   onBackToTables?: () => void;
 }
@@ -83,6 +84,7 @@ interface PosBillingViewProps {
 export default function PosBillingView({
   initialTable = "",
   initialTableId = "",
+  initialOrderId = "",
   initialMode = "DINE_IN",
   onBackToTables,
 }: PosBillingViewProps) {
@@ -890,9 +892,13 @@ export default function PosBillingView({
       if (me?.outlet?.fssaiNumber) setOutletFssai(me.outlet.fssaiNumber);
     });
     loadMenu();
-    loadActiveTableOrder();
+    if (initialOrderId) {
+      loadOrderById(initialOrderId);
+    } else {
+      loadActiveTableOrder();
+    }
     syncHeldOrders();
-  }, [initialTableId, initialTable, syncHeldOrders]);
+  }, [initialTableId, initialTable, initialOrderId, syncHeldOrders]);
 
   // Global POS Keyboard Shortcuts Listener (Pro Mode)
   useEffect(() => {
@@ -1008,6 +1014,80 @@ export default function PosBillingView({
       console.error("Failed to load catalog", err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadOrderById = async (orderId: string) => {
+    if (!orderId) return;
+    try {
+      const ordRes = await authedFetch(`/orders/${orderId}`);
+      if (!ordRes.ok) return;
+      const ord = await ordRes.json();
+      if (!ord || ord.status === "CANCELLED") return;
+
+      setActiveOrder(ord);
+      if (ord.diningTableId) setSelectedTableId(ord.diningTableId);
+      if (ord.tableNumber) setTableNumber(ord.tableNumber);
+      else setTableNumber("Direct");
+
+      const ot = String(ord.orderType || "").toUpperCase();
+      const ch = String(ord.channel || "").toUpperCase();
+      if (ot === "DELIVERY" || ch === "SWIGGY" || ch === "ZOMATO") {
+        setOrderMode("DELIVERY");
+        setPriceChannel(ch === "SWIGGY" ? "SWIGGY" : ch === "ZOMATO" ? "ZOMATO" : "PARCEL");
+      } else if (ot === "PICKUP" || ot === "TAKEAWAY") {
+        setOrderMode("PICKUP");
+        setPriceChannel("PARCEL");
+      } else {
+        setOrderMode("DINE_IN");
+        setPriceChannel("DINE_IN");
+      }
+      if (ord.externalOrderId) setChannelOrderRef(ord.externalOrderId);
+      if (ord.customerName) setCustomerName(ord.customerName);
+      if (ord.customerPhone) setCustomerMobile(ord.customerPhone);
+
+      if (ord.items && Array.isArray(ord.items)) {
+        const activeOnly = ord.items.filter((it: any) => !it.isVoided && !it.is_voided && Number(it.quantity || 0) > 0);
+        setRunningItems(
+          activeOnly.map((it: any) => ({
+            id: it.id,
+            menuItemId: it.menuItemId || it.menu_item_id || undefined,
+            menuItemName: it.menuItemName || it.item_name || it.name,
+            quantity: it.quantity,
+            unitPriceMinor: Number(it.unitPriceMinor || it.unitPrice || 0),
+            subtotalMinor: Number(it.subtotalMinor || it.subtotal || (it.quantity * it.unitPriceMinor) || 0),
+            status: it.kitchenStatus || it.status || "KOT_SENT",
+            notes: it.notes,
+          }))
+        );
+      }
+
+      if (ord.kots && Array.isArray(ord.kots) && ord.kots.length > 0) {
+        setTableKots(ord.kots);
+      } else {
+        const kotRes = await authedFetch(`/kitchen/kot?orderNumber=${ord.orderNumber || ""}`);
+        if (kotRes.ok) {
+          const allKots = await kotRes.json();
+          const matchedKots = (allKots || []).filter((k: any) => k.orderId === ord.id);
+          setTableKots(
+            matchedKots.map((k: any) => ({
+              id: k.id,
+              ticketNumber: k.ticketNumber,
+              status: k.status,
+              createdAt: k.createdAt,
+              items: (k.kotItems || []).map((ki: any) => ({
+                id: ki.id,
+                name: ki.menuItem?.name || "Item",
+                quantity: ki.quantity,
+                status: ki.servedAt ? "SERVED" : k.status,
+                notes: ki.notes,
+              })),
+            }))
+          );
+        }
+      }
+    } catch (err) {
+      console.error("Failed to load order by ID", err);
     }
   };
 
