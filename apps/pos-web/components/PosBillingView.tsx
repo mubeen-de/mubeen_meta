@@ -1316,6 +1316,8 @@ export default function PosBillingView({
         const payload = {
           action: isAdvance ? "DRAFT" : "KOT",
           orderType: resolvedOrderMode,
+          channel: orderMode === "DINE_IN" ? "DINE_IN" : priceChannel,
+          externalOrderId: channelOrderRef.trim() || undefined,
           tableNumber,
           diningTableId: initialTableId || undefined,
           covers: coversCount,
@@ -1365,6 +1367,7 @@ export default function PosBillingView({
       }
 
       setCart([]);
+      setChannelOrderRef("");
       await loadActiveTableOrder();
       await loadMenu();
     } catch (err: any) {
@@ -1459,6 +1462,8 @@ export default function PosBillingView({
         const payload = {
           action: "BILL",
           orderType: resolvedOrderMode,
+          channel: orderMode === "DINE_IN" ? "DINE_IN" : priceChannel,
+          externalOrderId: channelOrderRef.trim() || undefined,
           tableNumber,
           diningTableId: initialTableId || undefined,
           covers: coversCount,

@@ -32,6 +32,9 @@ interface KOTTicket {
   updatedAt?: string | null;
   kotItems: KOTItem[];
   orderType: string;
+  channel?: string | null;
+  externalOrderId?: string | null;
+  orderNumber?: string | null;
   tableNumber: string | null;
   tabletName?: string | null;
   terminalNumber?: string | null;
@@ -86,7 +89,14 @@ export default function KitchenMonitor() {
           if (newQueued.length > 0) {
             posAudio.playNewKotAlert();
             const first = newQueued[0];
-            const tag = first.tableNumber ? `Table ${first.tableNumber}` : first.orderType || "Order";
+            const firstChannel = (first.channel || "").toUpperCase();
+            const tag = first.tableNumber
+              ? `Table ${first.tableNumber}`
+              : firstChannel === "SWIGGY"
+              ? "Swiggy"
+              : firstChannel === "ZOMATO"
+              ? "Zomato"
+              : first.orderType || "Order";
             setIncomingAlert(
               `🔔 New KOT #${first.ticketNumber} (${tag}) received in Kitchen! (${Date.now()})`
             );
@@ -157,19 +167,31 @@ export default function KitchenMonitor() {
       elapsedSeconds = Math.max(0, Math.floor((now - createdMs) / 1000));
     }
 
+    const chUpper = (t.channel || "").toUpperCase();
+    const ordNumUpper = (t.orderNumber || "").toUpperCase();
+    const isSwiggy = chUpper === "SWIGGY" || ordNumUpper.startsWith("SWIGGY-");
+    const isZomato = chUpper === "ZOMATO" || ordNumUpper.startsWith("ZOMATO-");
+
     return {
       id: t.id,
       kotNo: t.ticketNumber || String(idx + 1),
-      orderType: (t.orderType as any) || "PICK_UP",
-      orderTypeDisplay:
-        t.orderType === "DINE_IN"
-          ? "Dine In"
-          : t.orderType === "DELIVERY"
-          ? "Delivery"
-          : "Pick Up",
+      orderType: isSwiggy
+        ? "SWIGGY"
+        : isZomato
+        ? "ZOMATO"
+        : (t.orderType as any) || "PICK_UP",
+      orderTypeDisplay: isSwiggy
+        ? "Swiggy"
+        : isZomato
+        ? "Zomato"
+        : t.orderType === "DINE_IN"
+        ? "Dine In"
+        : t.orderType === "DELIVERY"
+        ? "Delivery"
+        : "Pick Up",
       orderTag: t.tableNumber
         ? (/^\d+$/.test(t.tableNumber) ? `b${t.tableNumber}` : t.tableNumber)
-        : undefined,
+        : t.externalOrderId || t.orderNumber || undefined,
       initialElapsedSeconds: elapsedSeconds,
       biller: t.stationName ? `${t.stationName} Station` : "Kitchen Station",
       tabletName: t.tabletName || (t.terminalNumber ? `Tablet: ${t.terminalNumber}` : "Tablet 1"),

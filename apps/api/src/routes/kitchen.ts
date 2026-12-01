@@ -208,7 +208,10 @@ router.get("/kot", requireAuth, requirePermission("kot.read", "kitchen.kds.view"
         station: { select: { name: true, slaWarningSeconds: true, slaBreachSeconds: true } },
         order: {
           select: {
+            orderNumber: true,
             orderType: true,
+            channel: true,
+            externalOrderId: true,
             status: true,
             diningTableId: true,
             terminalNumber: true,
@@ -282,6 +285,9 @@ router.get("/kot", requireAuth, requirePermission("kot.read", "kitchen.kds.view"
           servedAt: t.servedAt,
           updatedAt: t.updatedAt,
           orderType: t.order?.orderType ?? "DINE_IN",
+          channel: t.order?.channel || null,
+          externalOrderId: t.order?.externalOrderId || null,
+          orderNumber: t.order?.orderNumber || null,
           tableNumber:
             (t.order as any)?.table_number ||
             (t.order?.diningTable ? labels.get((t.order.diningTable as any)?.mergeGroupId) : null) ||

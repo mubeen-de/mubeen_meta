@@ -196,6 +196,18 @@ ordersRouter.post(
 
     const result = await createOrder(input, menuPriceLookup, orderRepo, modifierPriceLookup);
 
+    const channelUpper = typeof body.channel === "string" ? body.channel.trim().toUpperCase() : "";
+    const externalOrderIdStr = typeof body.externalOrderId === "string" ? body.externalOrderId.trim() : "";
+    if (channelUpper || externalOrderIdStr) {
+      await prisma.order.update({
+        where: { id: result.id },
+        data: {
+          channel: channelUpper || undefined,
+          externalOrderId: externalOrderIdStr || undefined,
+        },
+      }).catch(() => {});
+    }
+
     if (diningTableId) {
       await prisma.order.update({
         where: { id: result.id },
