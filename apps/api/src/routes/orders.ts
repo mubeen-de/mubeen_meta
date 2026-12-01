@@ -20,7 +20,7 @@ import { restoreItemPortionOnVoid } from "../orchestration/item-stock-depletion"
 import { settleOrderCommand } from "../orchestration/settle-order";
 import { TaxEngine } from "@kapmeta/finance";
 import { dissolveMergeGroupForTable, expandMergeMemberIds, findLiveOrdersOnTables, occupyMergeMembers, resolveAnchorTable, stampOrderMergeLabel } from "../orchestration/table-merge";
-import { formatEscPosBill, formatEscPosKot, sendRawToThermalPrinter } from "../services/direct-printer";
+import { formatEscPosBill, formatEscPosKot, sendRawToThermalPrinter, sendRawToWindowsPrinter } from "../services/direct-printer";
 
 const orderRepo = new PrismaOrderRepository(prisma);
 const menuPriceLookup = new PrismaMenuPriceLookup(prisma);
@@ -28,23 +28,39 @@ const modifierPriceLookup = new PrismaModifierPriceLookup(prisma);
 
 export const ordersRouter = Router();
 
-// POST /orders/print-direct - Silent direct ESC/POS printing to LAN thermal printer (e.g. JP KOT & BILL)
+// POST /orders/print-direct - Silent direct ESC/POS printing to dual LAN/USB thermal printers
+// - Dine-In KOTs -> DINEIN_KOT_PRINTER_NAME (e.g. "RP 3220 star" on USBPOS0)
+// - Pick Up / Delivery / Swiggy / Zomato KOTs & all Bills -> THERMAL_PRINTER_IP (e.g. "JP KOT & BILL" 192.168.29.74)
 ordersRouter.post("/orders/print-direct", requireAuth, async (req: AuthedRequest, res) => {
-  const printerIp = String(req.body?.printerIp || process.env.THERMAL_PRINTER_IP || "").trim();
-  const printerPort = Number(req.body?.printerPort || process.env.THERMAL_PRINTER_PORT || 9100);
   const kind = String(req.body?.kind || "BILL").toUpperCase();
   const payload = req.body?.payload;
+  const isDineInKot =
+    kind === "KOT" &&
+    (payload?.target === "DINEIN_KOT" ||
+      String(payload?.orderType || "").toUpperCase().includes("DINE"));
+  const explicitPrinterName = String(req.body?.printerName || "").trim();
+  const dineInPrinterName = String(process.env.DINEIN_KOT_PRINTER_NAME || "").trim();
+  const printerName = explicitPrinterName || (isDineInKot ? dineInPrinterName : "");
+  const printerIp = String(req.body?.printerIp || process.env.THERMAL_PRINTER_IP || "").trim();
+  const printerPort = Number(req.body?.printerPort || process.env.THERMAL_PRINTER_PORT || 9100);
 
-  if (!printerIp || !payload) {
-    return res.status(200).json({ ok: false, printed: false, reason: "NO_PRINTER_CONFIGURED" });
+  if (!payload) {
+    return res.status(200).json({ ok: false, printed: false, reason: "NO_PAYLOAD" });
   }
 
   try {
     const raw = kind === "KOT" ? formatEscPosKot(payload) : formatEscPosBill(payload);
-    await sendRawToThermalPrinter(printerIp, printerPort, raw);
-    res.status(200).json({ ok: true, printed: true, printerIp, printerPort });
+    if (printerName) {
+      await sendRawToWindowsPrinter(printerName, raw);
+      return res.status(200).json({ ok: true, printed: true, printerName });
+    }
+    if (printerIp) {
+      await sendRawToThermalPrinter(printerIp, printerPort, raw);
+      return res.status(200).json({ ok: true, printed: true, printerIp, printerPort });
+    }
+    return res.status(200).json({ ok: false, printed: false, reason: "NO_PRINTER_CONFIGURED" });
   } catch (err: any) {
-    console.warn(`[print-direct] Failed to reach ${printerIp}:${printerPort}:`, err?.message || err);
+    console.warn(`[print-direct] Failed (${printerName || printerIp}):`, err?.message || err);
     res.status(200).json({ ok: false, printed: false, reason: err?.message || "PRINTER_UNREACHABLE" });
   }
 });

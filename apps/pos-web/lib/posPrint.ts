@@ -66,6 +66,7 @@ export interface ThermalKotPayload {
   createdAt?: string;
   items: ThermalKotItem[];
   baseFontPx?: number;
+  target?: "DEFAULT" | "DINEIN_KOT";
 }
 
 function escapeHtml(value: unknown): string {

@@ -1548,31 +1548,35 @@ export default function PosBillingView({
         setAdvanceOrderDetails(null);
       } else {
         posAudio.playKotDispatched();
-        if (orderMode !== "DINE_IN") {
-          const kotModeLabel =
-            priceChannel === "SWIGGY"
-              ? "SWIGGY"
-              : priceChannel === "ZOMATO"
-              ? "ZOMATO"
-              : orderMode === "DELIVERY"
-              ? "DELIVERY"
-              : "TAKE AWAY";
-          printThermalKot({
-            ticketNumber: orderNum,
-            outletName,
-            orderType: kotModeLabel,
-            tableOrTag: channelOrderRef.trim() || "Direct",
-            stationOrCaptainLabel: "Biller",
-            stationOrCaptainValue: currentUser?.name || waiterName || "biller",
-            createdAt: new Date().toISOString(),
-            items: cart.map((c) => ({
-              name: c.item.name,
-              quantity: c.quantity,
-              notes: c.notes || undefined,
-            })),
-            baseFontPx: receiptFontSize,
-          });
-        }
+        const kotModeLabel =
+          orderMode === "DINE_IN"
+            ? "DINE IN"
+            : priceChannel === "SWIGGY"
+            ? "SWIGGY"
+            : priceChannel === "ZOMATO"
+            ? "ZOMATO"
+            : orderMode === "DELIVERY"
+            ? "DELIVERY"
+            : "TAKE AWAY";
+        printThermalKot({
+          ticketNumber: orderNum,
+          outletName,
+          orderType: kotModeLabel,
+          tableOrTag:
+            orderMode === "DINE_IN" && tableNumber && tableNumber !== "Select Table"
+              ? `Table ${tableNumber}`
+              : channelOrderRef.trim() || "Direct",
+          stationOrCaptainLabel: "Biller",
+          stationOrCaptainValue: currentUser?.name || waiterName || "biller",
+          createdAt: new Date().toISOString(),
+          items: cart.map((c) => ({
+            name: c.item.name,
+            quantity: c.quantity,
+            notes: c.notes || undefined,
+          })),
+          baseFontPx: receiptFontSize,
+          target: orderMode === "DINE_IN" ? "DINEIN_KOT" : "DEFAULT",
+        });
         setKotFeedback({
           orderNumber: orderNum,
           items: dispatchedList,
