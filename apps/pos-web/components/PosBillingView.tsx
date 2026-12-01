@@ -963,9 +963,26 @@ export default function PosBillingView({
     orderMode,
   ]);
 
+  const refreshCurrentOrder = () => {
+    if (selectedTableId) {
+      loadActiveTableOrder(selectedTableId, tableNumber);
+    } else if (activeOrder?.id) {
+      loadOrderById(activeOrder.id);
+    } else if (initialOrderId) {
+      loadOrderById(initialOrderId);
+    } else {
+      loadActiveTableOrder();
+    }
+  };
+
   useKapmetaSocket(
     (payload) => {
-      loadActiveTableOrder();
+      if (payload?.topic === "kot.status_updated" && payload?.data?.kotTicketId && payload?.data?.status) {
+        const kotId = String(payload.data.kotTicketId);
+        const nextStatus = String(payload.data.status);
+        setTableKots((prev) => prev.map((k) => (k.id === kotId ? { ...k, status: nextStatus } : k)));
+      }
+      refreshCurrentOrder();
       if (
         payload?.topic === "inventory.stock_updated" ||
         payload?.topic === "menu.item_availability_changed"
@@ -976,6 +993,15 @@ export default function PosBillingView({
     true,
     "pos-billing"
   );
+
+  // Fallback poller so Cashier RUNNING KOTS stays synced with Kitchen TVs even if WS drops
+  useEffect(() => {
+    if (!selectedTableId && !activeOrder?.id && !initialOrderId) return;
+    const pollId = setInterval(() => {
+      refreshCurrentOrder();
+    }, 5000);
+    return () => clearInterval(pollId);
+  }, [selectedTableId, activeOrder?.id, initialOrderId, tableNumber]);
 
   const loadMenu = async () => {
     try {
