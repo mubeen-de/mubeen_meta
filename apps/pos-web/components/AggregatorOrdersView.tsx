@@ -647,7 +647,7 @@ export default function AggregatorOrdersView({ onViewOrder }: AggregatorOrdersVi
       <SimulateAggregatorModal
         isOpen={isSimulateOpen}
         onClose={() => setIsSimulateOpen(false)}
-        onSuccess={() => {
+        onOrderCreated={() => {
           load();
         }}
       />
