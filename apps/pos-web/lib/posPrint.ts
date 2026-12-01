@@ -380,23 +380,22 @@ export function printThermalReceipt(bill: ThermalReceiptPayload): void {
 
 export function buildThermalKotHtml(kot: ThermalKotPayload): string {
   const baseFontPx = Math.max(12, Math.min(20, Number(kot.baseFontPx || 14)));
-  const qtyPx = baseFontPx + 1;
-  const subPx = Math.max(11, baseFontPx - 2);
-  const created = kot.createdAt ? new Date(kot.createdAt) : new Date();
-  const orderTimeStr = created.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: true });
-  const orderDateStr = created.toLocaleDateString();
-  const totalQty = (kot.items || []).reduce((sum, it) => sum + (it.quantity || 1), 0);
+  const subPx = Math.max(11, baseFontPx - 1);
+  const { dateStr, timeStr } = formatReceiptDateParts(kot.createdAt || new Date().toISOString());
+  const shortKotNo = String(kot.ticketNumber || "").replace(/^KOT-\d+-/i, "").replace(/^KOT-?/i, "") || String(kot.ticketNumber || "1");
+  const modeDisplay = (kot.orderType || "TAKE AWAY").toUpperCase();
+  const billerValue = kot.stationOrCaptainValue || "biller";
 
   const itemsHtml = (kot.items || [])
     .map(
       (it) => `
       <tr>
-        <td style="width: 36px; font-size: ${qtyPx}px; font-weight: 900; vertical-align: top; padding: 4px 0;">${it.quantity}x</td>
-        <td style="font-size: ${baseFontPx}px; font-weight: 700; vertical-align: top; padding: 4px 0;">
+        <td style="font-size: ${baseFontPx}px; font-weight: 700; vertical-align: top; padding: 4px 6px 4px 0;">
           ${escapeHtml(it.name)}
-          ${it.seatNumber ? `<span style="font-size: ${subPx}px; font-weight: 700;"> [Seat #${it.seatNumber}]</span>` : ""}
-          ${it.notes ? `<div style="font-size: ${subPx}px; font-weight: 700; margin-top: 2px;">↳ ${escapeHtml(it.notes)}</div>` : ""}
+          ${it.seatNumber ? `<span style="font-size: ${subPx}px; font-weight: 600;"> [Seat #${it.seatNumber}]</span>` : ""}
+          ${it.notes ? `<div style="font-size: ${subPx}px; font-weight: 600; margin-top: 2px;">↳ ${escapeHtml(it.notes)}</div>` : ""}
         </td>
+        <td style="width: 40px; font-size: ${baseFontPx}px; font-weight: 700; text-align: right; vertical-align: top; padding: 4px 0;">${it.quantity}</td>
       </tr>`
     )
     .join("");
@@ -405,7 +404,7 @@ export function buildThermalKotHtml(kot: ThermalKotPayload): string {
 <html>
 <head>
   <meta charset="utf-8">
-  <title>KOT #${escapeHtml(kot.ticketNumber)}</title>
+  <title>KOT - ${escapeHtml(shortKotNo)}</title>
   <style>
     @page { margin: 2mm; }
     * { box-sizing: border-box; color: #000 !important; }
@@ -414,7 +413,8 @@ export function buildThermalKotHtml(kot: ThermalKotPayload): string {
       padding: 2mm 3mm;
       width: 100%;
       max-width: 72mm;
-      font-family: 'Courier New', Courier, monospace;
+      font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+      font-variant-numeric: tabular-nums;
       font-size: ${baseFontPx}px;
       line-height: 1.35;
       color: #000 !important;
@@ -423,48 +423,29 @@ export function buildThermalKotHtml(kot: ThermalKotPayload): string {
       print-color-adjust: exact;
     }
     .center { text-align: center; }
-    .divider { border-top: 1px dashed #000; margin: 6px 0; }
-    .meta-row { display: flex; justify-content: space-between; gap: 6px; font-size: ${subPx}px; margin: 2px 0; }
-    table { width: 100%; border-collapse: collapse; margin-top: 4px; }
-    th { border-bottom: 1px dashed #000; padding: 4px 0; font-size: ${subPx}px; text-align: left; }
+    .dashed { border-top: 1px dashed #000; margin: 5px 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 2px; }
+    th { padding: 3px 0; font-size: ${subPx}px; font-weight: 700; }
   </style>
 </head>
 <body>
   <div class="center">
-    <div style="font-size: ${baseFontPx + 3}px; font-weight: 900;">${escapeHtml((kot.outletName || "KAPMETA POS").toUpperCase())}</div>
-    <div style="font-size: ${baseFontPx}px; font-weight: 900; margin: 3px 0;">*** KITCHEN ORDER TICKET ***</div>
+    <div style="font-size: ${baseFontPx}px; font-weight: 600;">${escapeHtml(dateStr)} ${escapeHtml(timeStr)}</div>
+    <div style="font-size: ${baseFontPx + 2}px; font-weight: 700; margin-top: 2px;">KOT - ${escapeHtml(shortKotNo)}</div>
+    <div style="font-size: ${baseFontPx + 1}px; font-weight: 900; margin-top: 2px;">${escapeHtml(modeDisplay)}${kot.tableOrTag && kot.tableOrTag !== "Direct" && kot.tableOrTag !== "Walk-In" ? ` (${escapeHtml(kot.tableOrTag)})` : ""}</div>
   </div>
-  <div class="divider"></div>
-  <div class="meta-row">
-    <span>KOT #: <strong>${escapeHtml(kot.ticketNumber)}</strong></span>
-    <span><strong>${escapeHtml(kot.orderType || "DINE IN")}</strong></span>
-  </div>
-  <div class="meta-row">
-    <span>Table/Tag: <strong>${escapeHtml(kot.tableOrTag || "Direct")}</strong></span>
-    <span>${escapeHtml(kot.stationOrCaptainLabel)}: <strong>${escapeHtml(kot.stationOrCaptainValue)}</strong></span>
-  </div>
-  <div class="meta-row">
-    <span>Time: ${escapeHtml(orderTimeStr)}</span>
-    <span>Date: ${escapeHtml(orderDateStr)}</span>
-  </div>
-  <div class="divider"></div>
+  <div class="dashed"></div>
+  <div style="font-size: ${baseFontPx}px; font-weight: 600;">Biller: ${escapeHtml(billerValue)}</div>
+  <div class="dashed"></div>
   <table>
     <thead>
       <tr>
-        <th style="width: 36px;">QTY</th>
-        <th>ITEM DESCRIPTION</th>
+        <th style="text-align: left;">Item</th>
+        <th style="text-align: right;">Qt</th>
       </tr>
     </thead>
     <tbody>${itemsHtml}</tbody>
   </table>
-  <div class="divider"></div>
-  <div class="meta-row" style="font-size: ${baseFontPx}px; font-weight: 900; margin-top: 6px;">
-    <span>TOTAL ITEMS:</span>
-    <span>${totalQty}</span>
-  </div>
-  <div class="center" style="margin-top: 8px; font-size: ${subPx}px; font-weight: 700;">
-    Kitchen Work Order • KapMeta POS
-  </div>
 </body>
 </html>`;
 }
