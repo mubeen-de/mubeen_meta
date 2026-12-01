@@ -91,6 +91,16 @@ export default function POSIndexPage() {
           initialTable={selectedTable}
           initialTableId={selectedTableId}
           initialMode={selectedOrderMode}
+          onTableChanged={(newTableId, newTableNumber) => {
+            setSelectedTableId(newTableId);
+            setSelectedTable(newTableNumber);
+            setSelectedOrderMode("DINE_IN");
+            router.replace(
+              `/?table=${encodeURIComponent(newTableNumber)}&tableId=${encodeURIComponent(newTableId)}`,
+              undefined,
+              { shallow: true }
+            );
+          }}
           onBackToTables={() => {
             setViewMode("FLOOR");
             router.push("/", undefined, { shallow: true });

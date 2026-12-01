@@ -70,6 +70,7 @@ interface PosBillingViewProps {
   initialTable?: string;
   initialTableId?: string;
   initialMode?: "DINE_IN" | "DELIVERY" | "PICKUP";
+  onTableChanged?: (newTableId: string, newTableNumber: string) => void;
   onBackToTables?: () => void;
 }
 
@@ -77,6 +78,7 @@ export default function PosBillingView({
   initialTable = "",
   initialTableId = "",
   initialMode = "DINE_IN",
+  onTableChanged,
   onBackToTables,
 }: PosBillingViewProps) {
   const router = useRouter();
@@ -164,8 +166,17 @@ export default function PosBillingView({
   const [outletGstin, setOutletGstin] = useState("");
 
   // Cart & Table Metadata
+  const [currentTableId, setCurrentTableId] = useState(initialTableId);
   const [tableNumber, setTableNumber] = useState(initialTable || "Select Table");
   const [tableSection, setTableSection] = useState("Main Dining");
+
+  useEffect(() => {
+    setCurrentTableId(initialTableId);
+  }, [initialTableId]);
+
+  useEffect(() => {
+    if (initialTable) setTableNumber(initialTable);
+  }, [initialTable]);
   const [coversCount, setCoversCount] = useState(2);
   const [waiterName, setWaiterName] = useState("Captain 1");
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -182,15 +193,23 @@ export default function PosBillingView({
   }>>([]);
   const [tableKitchenStage, setTableKitchenStage] = useState<string | null>(null);
 
+  const activeRunningKots = useMemo(() => {
+    return tableKots.filter((kot) => {
+      if (kot.status === "SERVED" || kot.status === "CANCELLED") return false;
+      const items = kot.items || [];
+      if (items.length === 0) return true;
+      return items.some(
+        (it) => Number(it.quantity || 0) > 0 && it.status !== "SERVED" && it.status !== "CANCELLED"
+      );
+    });
+  }, [tableKots]);
+
   // Strict restaurant rule: Customer cannot pay and cashier cannot collect bill amount while order is in KOT (unserved in kitchen)
   const hasUnservedKots = useMemo(() => {
     // 1. If we have KOT tickets for this table/order, check if ANY are unserved (ignoring cancelled KOTs or fully voided items)
     if (tableKots.length > 0) {
-      return tableKots.some(
-        (kot) =>
-          kot.status !== "CANCELLED" &&
-          (kot.items || []).some((it) => Number(it.quantity || 0) > 0 && it.status !== "SERVED" && it.status !== "CANCELLED") &&
-          ["QUEUED", "KOT_CREATED", "PENDING", "PREPARING", "IN_PREPARATION", "COOKING", "READY"].includes(kot.status)
+      return activeRunningKots.some((kot) =>
+        ["QUEUED", "KOT_CREATED", "PENDING", "PREPARING", "IN_PREPARATION", "COOKING", "READY"].includes(kot.status)
       );
     }
     // 2. If table kitchen stage indicates active preparation
@@ -216,7 +235,7 @@ export default function PosBillingView({
       if (hasActiveKitchenItem) return true;
     }
     return false;
-  }, [tableKots, tableKitchenStage, runningItems, activeOrder]);
+  }, [tableKots, activeRunningKots, tableKitchenStage, runningItems, activeOrder]);
 
   // Payment & Settlement
   const [taxPricingMode, setTaxPricingMode] = useState<"EXCLUSIVE" | "INCLUSIVE">("EXCLUSIVE");
@@ -323,6 +342,13 @@ export default function PosBillingView({
   const [allFloorTables, setAllFloorTables] = useState<any[]>([]);
   const [movingItem, setMovingItem] = useState(false);
 
+  // Full table change / shift modal state (Cashier Only + Reason)
+  const [showChangeTableModal, setShowChangeTableModal] = useState(false);
+  const [changeTargetTableId, setChangeTargetTableId] = useState("");
+  const [changeTableReasonPreset, setChangeTableReasonPreset] = useState("Guest Uncomfortable / Seating Preference");
+  const [changeTableCustomReason, setChangeTableCustomReason] = useState("");
+  const [changingTable, setChangingTable] = useState(false);
+
   const handleOpenCancelModal = (preselectedItemId?: string) => {
     if (!isCashier && currentUser) {
       alert("⚠️ Cashier Authorization Required: Only Cashiers or Managers can cancel or void running items.");
@@ -421,13 +447,13 @@ export default function PosBillingView({
       const res = await authedFetch("/tables");
       if (res.ok) {
         const data = await res.json();
-        setAllFloorTables(Array.isArray(data) ? data.filter((t: any) => t.id !== initialTableId) : []);
+        setAllFloorTables(Array.isArray(data) ? data.filter((t: any) => t.id !== currentTableId) : []);
       }
     } catch (_) {}
   };
 
   const handleConfirmMoveItem = async () => {
-    if (!moveTargetItem || !initialTableId || !moveTargetTableId) {
+    if (!moveTargetItem || !currentTableId || !moveTargetTableId) {
       alert("Please select destination table.");
       return;
     }
@@ -441,7 +467,7 @@ export default function PosBillingView({
       const res = await authedFetch("/tables/transfer", {
         method: "POST",
         body: JSON.stringify({
-          sourceTableId: initialTableId,
+          sourceTableId: currentTableId,
           targetTableId: moveTargetTableId,
           transferMode: "ITEM",
           orderItemId: moveTargetItem.id,
@@ -459,6 +485,99 @@ export default function PosBillingView({
       alert(err.message || "Failed to move item");
     } finally {
       setMovingItem(false);
+    }
+  };
+
+  const handleOpenChangeTableModal = async () => {
+    if (!isCashier && currentUser) {
+      alert("⚠️ Cashier Authorization Required: Only Cashiers or Managers can change table numbers.");
+      return;
+    }
+    setChangeTargetTableId("");
+    setChangeTableReasonPreset("Guest Uncomfortable / Seating Preference");
+    setChangeTableCustomReason("");
+    setShowChangeTableModal(true);
+
+    try {
+      const res = await authedFetch("/tables");
+      if (res.ok) {
+        const data = await res.json();
+        const others = (Array.isArray(data) ? data : []).filter(
+          (t: any) => t.id !== currentTableId
+        );
+        // Sort VACANT tables first, then numerically/alphabetically
+        others.sort((a: any, b: any) => {
+          const aVac = a.status === "VACANT" ? 0 : 1;
+          const bVac = b.status === "VACANT" ? 0 : 1;
+          if (aVac !== bVac) return aVac - bVac;
+          return String(a.tableNumber).localeCompare(String(b.tableNumber), undefined, { numeric: true });
+        });
+        setAllFloorTables(others);
+      }
+    } catch (_) {}
+  };
+
+  const handleConfirmChangeTable = async () => {
+    if (!changeTargetTableId) {
+      alert("Please select a new table number.");
+      return;
+    }
+    const finalReason =
+      changeTableReasonPreset === "Other"
+        ? changeTableCustomReason.trim()
+        : changeTableReasonPreset;
+    if (!finalReason) {
+      alert("Please enter a reason for changing the table (Cashier Requirement).");
+      return;
+    }
+
+    const targetTbl = allFloorTables.find((t: any) => t.id === changeTargetTableId);
+    if (!targetTbl) {
+      alert("Selected destination table not found.");
+      return;
+    }
+
+    const oldTableLabel = tableNumber;
+    const hasLiveOrder = Boolean(activeOrder?.id || runningItems.length > 0 || tableKots.length > 0);
+
+    if (hasLiveOrder && currentTableId && targetTbl.status === "OCCUPIED") {
+      const confirmed = window.confirm(
+        `Table ${targetTbl.tableNumber} already has an active running order.\n\nDo you want to shift & merge Table ${oldTableLabel}'s items and KOTs into Table ${targetTbl.tableNumber}?`
+      );
+      if (!confirmed) return;
+    }
+
+    setChangingTable(true);
+    try {
+      if (hasLiveOrder && currentTableId) {
+        const res = await authedFetch("/tables/transfer", {
+          method: "POST",
+          body: JSON.stringify({
+            sourceTableId: currentTableId,
+            targetTableId: changeTargetTableId,
+            transferMode: "FULL_TABLE",
+            reason: finalReason,
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || err.message || "Failed to change table");
+        }
+      }
+
+      setCurrentTableId(targetTbl.id);
+      setTableNumber(targetTbl.tableNumber);
+      setTableSection(targetTbl.section || "Main Dining");
+      setOrderMode("DINE_IN");
+      onTableChanged?.(targetTbl.id, targetTbl.tableNumber);
+      setShowChangeTableModal(false);
+
+      await loadActiveTableOrder(targetTbl.id, targetTbl.tableNumber);
+      alert(`✓ Table changed from Table ${oldTableLabel} to Table ${targetTbl.tableNumber}.\nReason: ${finalReason}`);
+    } catch (err: any) {
+      alert(err.message || "Failed to change table");
+    } finally {
+      setChangingTable(false);
     }
   };
 
@@ -773,14 +892,17 @@ export default function PosBillingView({
     }
   };
 
-  const loadActiveTableOrder = async () => {
-    if (!initialTableId && !initialTable) return;
+  const loadActiveTableOrder = async (overrideTableId?: string, overrideTableNumber?: string) => {
+    const targetId = overrideTableId ?? currentTableId;
+    const targetNum = overrideTableNumber ?? tableNumber ?? initialTable;
+    if (!targetId && (!targetNum || targetNum === "Select Table" || targetNum === "Direct")) return;
     try {
       const res = await authedFetch("/tables");
       if (res.ok) {
         const allTables = await res.json();
-        const matched = allTables.find((t: any) => t.id === initialTableId || t.tableNumber === initialTable);
+        const matched = allTables.find((t: any) => (targetId ? t.id === targetId : t.tableNumber === targetNum));
         if (matched) {
+          setCurrentTableId(matched.id);
           setTableNumber(matched.tableNumber);
           setTableSection(matched.section || "Main Dining");
           setTableKitchenStage(matched.kitchenStage || null);
@@ -920,7 +1042,7 @@ export default function PosBillingView({
   const handleServeAllKots = async () => {
     try {
       setProcessingOrder(true);
-      const unserved = tableKots.filter((k) => k.status !== "SERVED");
+      const unserved = activeRunningKots;
       for (const kot of unserved) {
         await authedFetch(`/kitchen/kot/${kot.id}/status`, {
           method: "PATCH",
@@ -928,8 +1050,8 @@ export default function PosBillingView({
           body: JSON.stringify({ toStatus: "SERVED" }),
         });
       }
-      if (initialTableId) {
-        await authedFetch(`/tables/${initialTableId}/serve`, { method: "POST" }).catch(() => {});
+      if (currentTableId) {
+        await authedFetch(`/tables/${currentTableId}/serve`, { method: "POST" }).catch(() => {});
       }
       await loadActiveTableOrder();
     } catch (e) {
@@ -1049,9 +1171,9 @@ export default function PosBillingView({
   };
 
   const handleVacateTable = async () => {
-    if (!initialTableId) return;
+    if (!currentTableId) return;
     try {
-      const res = await authedFetch(`/tables/${initialTableId}/vacant`, {
+      const res = await authedFetch(`/tables/${currentTableId}/vacant`, {
         method: "POST",
       });
       if (res.ok) {
@@ -1239,14 +1361,14 @@ export default function PosBillingView({
         // Create new order with KOT or Advance Booking
         const isAdvance = Boolean(advanceOrderDetails);
         const resolvedOrderMode =
-          orderMode === "DINE_IN" && (!tableNumber || tableNumber === "Direct" || tableNumber === "Select Table" || !initialTableId)
+          orderMode === "DINE_IN" && (!tableNumber || tableNumber === "Direct" || tableNumber === "Select Table" || !currentTableId)
             ? "PICKUP"
             : orderMode;
         const payload = {
           action: isAdvance ? "DRAFT" : "KOT",
           orderType: resolvedOrderMode,
           tableNumber,
-          diningTableId: initialTableId || undefined,
+          diningTableId: currentTableId || undefined,
           covers: coversCount,
           waiterName,
           notes: [orderComment, advanceOrderDetails?.notes].filter(Boolean).join(" | ") || undefined,
@@ -1359,14 +1481,14 @@ export default function PosBillingView({
       } else {
         // Create and settle new order
         const resolvedOrderMode =
-          orderMode === "DINE_IN" && (!tableNumber || tableNumber === "Direct" || tableNumber === "Select Table" || !initialTableId)
+          orderMode === "DINE_IN" && (!tableNumber || tableNumber === "Direct" || tableNumber === "Select Table" || !currentTableId)
             ? "PICKUP"
             : orderMode;
         const payload = {
           action: "BILL",
           orderType: resolvedOrderMode,
           tableNumber,
-          diningTableId: initialTableId || undefined,
+          diningTableId: currentTableId || undefined,
           covers: coversCount,
           waiterName,
           notes: orderComment || undefined,
@@ -1780,8 +1902,26 @@ export default function PosBillingView({
             <div className="cart-sub-bar-right">
               {orderMode === "DINE_IN" ? (
                 <div className="table-badge-group">
-                  <span className="table-tag-icon">T</span>
-                  <span className="table-name-label">{tableNumber}</span>
+                  <button
+                    type="button"
+                    onClick={handleOpenChangeTableModal}
+                    title="Change / Shift Table Number (e.g. Guest moving from Table 6 to Table 10)"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      background: "rgba(37, 99, 235, 0.12)",
+                      border: "1px solid rgba(59, 130, 246, 0.4)",
+                      borderRadius: "6px",
+                      padding: "2px 8px",
+                      cursor: "pointer",
+                      color: "inherit",
+                    }}
+                  >
+                    <span className="table-tag-icon">T</span>
+                    <span className="table-name-label">{tableNumber}</span>
+                    <span style={{ fontSize: "0.7rem", fontWeight: 700, color: "#3b82f6" }}>⇄ Change</span>
+                  </button>
                   <div className="covers-counter" title="Guest Covers">
                     <span>👤</span>
                     <input
@@ -2058,11 +2198,11 @@ export default function PosBillingView({
               </div>
             ) : (
               <>
-                {/* 1. Multi-KOT Status Strip + Running / Dispatched Ordered Items */}
-                {tableKots.length > 0 && (
+                {/* 1. Multi-KOT Status Strip + Running / Dispatched Ordered Items (Only Unserved/Active KOTs; served/cancelled are hidden so item list stays visible) */}
+                {activeRunningKots.length > 0 && (
                   <div className="running-section-group">
                     <div className="running-section-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <span>🍳 RUNNING KOTS ({tableKots.length} {tableKots.length === 1 ? "Wave" : "Waves"})</span>
+                      <span>🍳 RUNNING KOTS ({activeRunningKots.length} {activeRunningKots.length === 1 ? "Wave" : "Waves"})</span>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                         {hasUnservedKots && (
                           <button
@@ -2087,7 +2227,7 @@ export default function PosBillingView({
                       </div>
                     </div>
 
-                    {tableKots.map((kot) => (
+                    {activeRunningKots.map((kot) => (
                       <div key={kot.id} className="kot-wave-card" style={{ margin: "4px 8px", background: "var(--bg-subtle, #f8fafc)", borderRadius: "6px", padding: "5px 8px", border: "1px solid var(--border, #e2e8f0)" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.75rem" }}>
                           <div>
@@ -3424,6 +3564,173 @@ export default function PosBillingView({
                 style={{ padding: "9px 16px", borderRadius: "8px", background: "#2563eb", color: "#ffffff", border: "none", cursor: "pointer", fontWeight: 700, fontSize: "0.8125rem" }}
               >
                 {movingItem ? "Moving..." : "Confirm Move"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cashier Change / Shift Full Table Modal */}
+      {showChangeTableModal && (
+        <div
+          className="modal-overlay"
+          onClick={() => !changingTable && setShowChangeTableModal(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.55)",
+            backdropFilter: "blur(3px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 10000,
+          }}
+        >
+          <div
+            className="modal-card"
+            style={{
+              maxWidth: "460px",
+              width: "92%",
+              background: "#ffffff",
+              color: "#0f172a",
+              borderRadius: "14px",
+              padding: "22px 24px",
+              boxShadow: "0 20px 45px rgba(15, 23, 42, 0.25)",
+              border: "1px solid #e2e8f0",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #e2e8f0", paddingBottom: "12px" }}>
+              <h3 style={{ margin: 0, fontSize: "1.0625rem", fontWeight: 800, color: "#0f172a" }}>
+                🔄 Change / Shift Table
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowChangeTableModal(false)}
+                disabled={changingTable}
+                style={{ background: "#f1f5f9", border: "1px solid #e2e8f0", borderRadius: "6px", width: "28px", height: "28px", color: "#475569", cursor: "pointer", fontSize: "0.95rem", fontWeight: 700 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={{ marginTop: "14px", padding: "12px", background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "8px" }}>
+              <div style={{ fontWeight: 800, fontSize: "0.9375rem", color: "#1e40af" }}>
+                Current Table: {tableNumber} {tableSection ? `(${tableSection})` : ""}
+              </div>
+              <div style={{ fontSize: "0.78rem", color: "#475569", marginTop: "3px", fontWeight: 600 }}>
+                {activeOrder?.id || runningItems.length > 0
+                  ? `Active Order ${activeOrder?.orderNumber ? `#${activeOrder.orderNumber}` : ""} • ${runningItems.length} ordered item(s) & KOTs will move together`
+                  : cart.length > 0
+                  ? `${cart.length} staged item(s) in cart will stay ready on the new table`
+                  : "No active order yet — switches your billing view to the new table"}
+              </div>
+            </div>
+
+            <div style={{ marginTop: "16px" }}>
+              <label style={{ fontSize: "0.8125rem", fontWeight: 700, color: "#334155", display: "block", marginBottom: "6px" }}>
+                Move Guest To Table <span style={{ color: "#dc2626" }}>*</span>
+              </label>
+              <select
+                value={changeTargetTableId}
+                onChange={(e) => setChangeTargetTableId(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: "10px 12px",
+                  borderRadius: "8px",
+                  background: "#f8fafc",
+                  color: "#0f172a",
+                  border: "1px solid #cbd5e1",
+                  fontSize: "0.875rem",
+                  fontWeight: 600,
+                  outline: "none",
+                }}
+                required
+              >
+                <option value="" style={{ color: "#64748b", background: "#ffffff" }}>Select new table...</option>
+                {allFloorTables.map((t) => (
+                  <option key={t.id} value={t.id} style={{ color: "#0f172a", background: "#ffffff" }}>
+                    Table {t.tableNumber} ({t.section || "General"}) — {t.status === "VACANT" ? "VACANT (Free)" : `${t.status} (Merge)`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ marginTop: "14px" }}>
+              <label style={{ fontSize: "0.8125rem", fontWeight: 700, color: "#334155", display: "block", marginBottom: "6px" }}>
+                Reason for Table Change <span style={{ color: "#dc2626" }}>*</span>
+              </label>
+              <select
+                value={changeTableReasonPreset}
+                onChange={(e) => setChangeTableReasonPreset(e.target.value)}
+                style={{
+                  width: "100%",
+                  padding: "10px 12px",
+                  borderRadius: "8px",
+                  background: "#f8fafc",
+                  color: "#0f172a",
+                  border: "1px solid #cbd5e1",
+                  fontSize: "0.875rem",
+                  fontWeight: 600,
+                  outline: "none",
+                }}
+              >
+                <option value="Guest Uncomfortable / Seating Preference" style={{ color: "#0f172a", background: "#ffffff" }}>Guest Uncomfortable / Seating Preference</option>
+                <option value="AC / Fan / Noise Preference" style={{ color: "#0f172a", background: "#ffffff" }}>AC / Fan / Noise Preference</option>
+                <option value="Need Larger / Smaller Table" style={{ color: "#0f172a", background: "#ffffff" }}>Need Larger / Smaller Table</option>
+                <option value="Order Punched on Wrong Table" style={{ color: "#0f172a", background: "#ffffff" }}>Order Punched on Wrong Table</option>
+                <option value="Merged with Another Group" style={{ color: "#0f172a", background: "#ffffff" }}>Merged with Another Group</option>
+                <option value="Other" style={{ color: "#0f172a", background: "#ffffff" }}>Other (Specify Below)</option>
+              </select>
+
+              {changeTableReasonPreset === "Other" && (
+                <textarea
+                  placeholder="Enter reason for shifting table (Mandatory)..."
+                  value={changeTableCustomReason}
+                  onChange={(e) => setChangeTableCustomReason(e.target.value)}
+                  style={{
+                    width: "100%",
+                    marginTop: "8px",
+                    padding: "10px 12px",
+                    borderRadius: "8px",
+                    background: "#f8fafc",
+                    color: "#0f172a",
+                    border: "1px solid #cbd5e1",
+                    minHeight: "72px",
+                    boxSizing: "border-box",
+                    fontSize: "0.84rem",
+                    outline: "none",
+                  }}
+                  required
+                />
+              )}
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "20px" }}>
+              <button
+                type="button"
+                onClick={() => setShowChangeTableModal(false)}
+                disabled={changingTable}
+                style={{ padding: "9px 16px", borderRadius: "8px", background: "#f1f5f9", color: "#334155", border: "1px solid #cbd5e1", cursor: "pointer", fontWeight: 700, fontSize: "0.8125rem" }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmChangeTable}
+                disabled={changingTable || !changeTargetTableId}
+                style={{
+                  padding: "9px 16px",
+                  borderRadius: "8px",
+                  background: !changeTargetTableId ? "#93c5fd" : "#2563eb",
+                  color: "#ffffff",
+                  border: "none",
+                  cursor: changingTable || !changeTargetTableId ? "not-allowed" : "pointer",
+                  fontWeight: 700,
+                  fontSize: "0.8125rem",
+                }}
+              >
+                {changingTable ? "Shifting Table..." : "Confirm Table Change"}
               </button>
             </div>
           </div>

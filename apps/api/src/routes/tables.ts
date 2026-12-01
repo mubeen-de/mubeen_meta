@@ -1586,6 +1586,10 @@ const handleTableTransfer = async (req: AuthedRequest, res: any) => {
               diningTableId: targetTableId,
             },
           });
+          await (tx.order as any).update({
+            where: { id: sourceOrder.id },
+            data: { table_number: targetTable.tableNumber },
+          }).catch(() => {});
         }
 
         await tx.diningTable.update({
