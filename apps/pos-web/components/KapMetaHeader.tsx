@@ -421,9 +421,9 @@ export default function KapMetaHeader({
 
               {/* 4. Orders */}
               <Link
-                href="/orders?tab=live"
-                className={`top-nav-action-btn ${router.pathname === "/orders" ? "is-live" : ""}`}
-                title="Live & All Orders Matrix"
+                href="/orders?tab=online"
+                className={`top-nav-action-btn ${router.pathname === "/orders" && router.query?.tab !== "live" ? "is-live" : ""}`}
+                title="Online, Current & Advance Orders"
               >
                 <div className="nav-icon-wrapper">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#475569" strokeWidth="2">

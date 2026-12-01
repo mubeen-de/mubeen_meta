@@ -168,8 +168,8 @@ export default function KapMetaOrdersView({
 
   const tabs: { key: TopTab; label: string; icon: React.ReactNode }[] = [
     { key: "LIVE", label: "Live Orders", icon: <IconBolt /> },
-    { key: "ALL", label: "All Orders", icon: <IconList /> },
-    { key: "ONLINE", label: "Online Orders", icon: <IconScooter /> },
+    { key: "ALL", label: "Current Order", icon: <IconList /> },
+    { key: "ONLINE", label: "Online Order", icon: <IconScooter /> },
     { key: "ADVANCE", label: "Advance Order", icon: <IconCalendar /> },
   ];
 
