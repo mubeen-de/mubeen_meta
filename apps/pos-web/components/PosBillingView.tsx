@@ -1484,7 +1484,10 @@ export default function PosBillingView({
     }
   };
 
-  const handlePrintAndEBill = async (overridePayments?: Array<{ method: string; amountMinor: number }> | unknown) => {
+  const handlePrintAndEBill = async (
+    overridePayments?: Array<{ method: string; amountMinor: number }> | unknown,
+    options?: { autoPrintAndClose?: boolean }
+  ) => {
     if (cart.length === 0 && runningItems.length === 0) {
       alert("Please select items or open a running table to print bill.");
       return;
@@ -1638,7 +1641,7 @@ export default function PosBillingView({
 
       posAudio.playPaymentSettled();
 
-      setReceiptModal({
+      const billPayload = {
         orderNumber,
         tableNumber,
         outletName,
@@ -1672,7 +1675,13 @@ export default function PosBillingView({
         customerAddress: [customerAddress, customerLocality].filter(Boolean).join(", ") || undefined,
         items: allDisplayItems,
         createdAt: new Date().toISOString(),
-      });
+      };
+
+      if (options?.autoPrintAndClose) {
+        printThermalBill(billPayload, receiptFontSize);
+      } else {
+        setReceiptModal(billPayload);
+      }
 
       setCart([]);
       setRunningItems([]);
@@ -1701,6 +1710,9 @@ export default function PosBillingView({
       }
 
       await loadMenu();
+      if (options?.autoPrintAndClose && onBackToTables) {
+        onBackToTables();
+      }
     } catch (err: any) {
       alert(err.message || "Failed to generate bill");
     } finally {
@@ -2799,7 +2811,14 @@ export default function PosBillingView({
                   <span>Due</span>
                 </label>
 
-                <label className={`payment-pill ${paymentMethod === "PART" ? "selected" : ""} ${isPaymentBlocked ? "disabled-pill" : ""}`}>
+                <label
+                  className={`payment-pill ${paymentMethod === "PART" ? "selected" : ""} ${isPaymentBlocked ? "disabled-pill" : ""}`}
+                  onClick={() => {
+                    if (isPaymentBlocked) return;
+                    setPaymentMethod("PART");
+                    setShowPartialPayModal(true);
+                  }}
+                >
                   <input
                     type="radio"
                     name="paymentMode"
@@ -2814,7 +2833,16 @@ export default function PosBillingView({
                   <span>Part</span>
                 </label>
 
-                <label className={`payment-pill ${isOtherSelected ? "selected" : ""} ${isPaymentBlocked ? "disabled-pill" : ""}`}>
+                <label
+                  className={`payment-pill ${isOtherSelected ? "selected" : ""} ${isPaymentBlocked ? "disabled-pill" : ""}`}
+                  onClick={() => {
+                    if (isPaymentBlocked) return;
+                    if (paymentMethod === "CASH" || paymentMethod === "CARD" || paymentMethod === "DUE") {
+                      setPaymentMethod("OTHER");
+                    }
+                    setIsMoreModalOpen(true);
+                  }}
+                >
                   <input
                     type="radio"
                     name="paymentMode"
@@ -2953,7 +2981,7 @@ export default function PosBillingView({
               <button
                 type="button"
                 className={`btn-print-ebill ${isPaymentBlocked ? "btn-payment-blocked" : ""}`}
-                onClick={handlePrintAndEBill}
+                onClick={() => handlePrintAndEBill()}
                 disabled={processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked}
                 title={
                   isPaymentBlocked
@@ -2966,6 +2994,26 @@ export default function PosBillingView({
                   : isPaymentBlocked
                   ? "🔒 In KOT (Pay Blocked)"
                   : "Print & E-Bill"}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handlePrintAndEBill(undefined, { autoPrintAndClose: true })}
+                disabled={processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked}
+                title="Settle payment, print bill, and close order"
+                style={{
+                  background: isPaymentBlocked ? "#94a3b8" : "#16a34a",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: "6px",
+                  padding: "0 12px",
+                  fontWeight: 800,
+                  fontSize: "0.82rem",
+                  cursor: isPaymentBlocked ? "not-allowed" : "pointer",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                ✓ Settle
               </button>
 
               <button
@@ -3517,7 +3565,7 @@ export default function PosBillingView({
                     const validPayments = enteredList.filter((p) => p.amountMinor > 0);
                     setPaymentMethod("PART");
                     setIsPaidChecked(true);
-                    handlePrintAndEBill(validPayments);
+                    handlePrintAndEBill(validPayments, { autoPrintAndClose: true });
                   }}
                   style={{
                     flex: 2,
@@ -3530,7 +3578,7 @@ export default function PosBillingView({
                     cursor: isMatched ? "pointer" : "not-allowed",
                   }}
                 >
-                  {processingOrder ? "Settling..." : "✓ Settle & Print Bill"}
+                  {processingOrder ? "Settling..." : "✓ Settle, Print & Close"}
                 </button>
               </div>
             </div>
