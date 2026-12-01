@@ -246,6 +246,13 @@ export default function PosBillingView({
   const [isMoreModalOpen, setIsMoreModalOpen] = useState(false);
   const [upiRefId, setUpiRefId] = useState("");
   const [roomServiceData, setRoomServiceData] = useState<{ roomNumber?: string; guestName?: string } | null>(null);
+  const [showPartialPayModal, setShowPartialPayModal] = useState(false);
+  const [partialAmounts, setPartialAmounts] = useState<{ CASH: string; UPI: string; CARD: string; DUE: string }>({
+    CASH: "",
+    UPI: "",
+    CARD: "",
+    DUE: "",
+  });
   const [processingOrder, setProcessingOrder] = useState(false);
 
   const isOtherSelected =
@@ -1477,7 +1484,7 @@ export default function PosBillingView({
     }
   };
 
-  const handlePrintAndEBill = async () => {
+  const handlePrintAndEBill = async (overridePayments?: Array<{ method: string; amountMinor: number }> | unknown) => {
     if (cart.length === 0 && runningItems.length === 0) {
       alert("Please select items or open a running table to print bill.");
       return;
@@ -1486,6 +1493,28 @@ export default function PosBillingView({
       alert("⚠️ Cannot take bill amount: Order has active items in kitchen (KOT).\n\nCustomer cannot pay until all food items have been served to the table.");
       return;
     }
+    const explicitPayments = Array.isArray(overridePayments) ? overridePayments : undefined;
+    const computedPartial = (["CASH", "UPI", "CARD", "DUE"] as const)
+      .map((m) => ({
+        method: m,
+        amountMinor: Math.round(Number(partialAmounts[m] || 0) * 100),
+      }))
+      .filter((p) => p.amountMinor > 0);
+    const activePayments = explicitPayments || (paymentMethod === "PART" ? computedPartial : undefined);
+
+    if (paymentMethod === "PART" && (!activePayments || activePayments.length === 0)) {
+      setShowPartialPayModal(true);
+      return;
+    }
+    if (activePayments && activePayments.length > 0) {
+      const paidSum = activePayments.reduce((s, p) => s + p.amountMinor, 0);
+      if (Math.abs(paidSum - grandTotalMinor) > 100) {
+        alert(`Partial payment total (₹${(paidSum / 100).toFixed(2)}) must match Bill Total (₹${(grandTotalMinor / 100).toFixed(2)}).`);
+        setShowPartialPayModal(true);
+        return;
+      }
+    }
+
     setProcessingOrder(true);
     try {
       const allDisplayItems = [
@@ -1544,8 +1573,9 @@ export default function PosBillingView({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            paymentMethod,
+            paymentMethod: activePayments && activePayments.length > 1 ? "SPLIT" : paymentMethod,
             amountPaidMinor: grandTotalMinor,
+            payments: activePayments,
           }),
         });
 
@@ -1569,7 +1599,8 @@ export default function PosBillingView({
           covers: coversCount,
           waiterName,
           notes: orderComment || undefined,
-          paymentMethod,
+          paymentMethod: activePayments && activePayments.length > 1 ? "SPLIT" : paymentMethod,
+          payments: activePayments,
           isPaid: true,
           discountMinor,
           discountReason: discountReason || undefined,
@@ -1621,7 +1652,10 @@ export default function PosBillingView({
         tokenNumber: tableKots[0]?.ticketNumber || null,
         coversCount: orderMode === "DINE_IN" ? coversCount : undefined,
         deliveryOtp: activeOrder?.customerOtp || null,
-        paymentMethod,
+        paymentMethod:
+          activePayments && activePayments.length > 0
+            ? activePayments.map((p) => `${p.method} ₹${(p.amountMinor / 100).toFixed(2)}`).join(" + ")
+            : paymentMethod,
         totalSubtotalMinor,
         discountMinor,
         discountReason,
@@ -1647,6 +1681,8 @@ export default function PosBillingView({
       setDiscountReason("");
       setOrderComment("");
       setChannelOrderRef("");
+      setPartialAmounts({ CASH: "", UPI: "", CARD: "", DUE: "" });
+      setShowPartialPayModal(false);
       setAdvanceOrderDetails(null);
 
       // Auto-clean any parked draft for this table upon successful settlement
@@ -2763,6 +2799,21 @@ export default function PosBillingView({
                   <span>Due</span>
                 </label>
 
+                <label className={`payment-pill ${paymentMethod === "PART" ? "selected" : ""} ${isPaymentBlocked ? "disabled-pill" : ""}`}>
+                  <input
+                    type="radio"
+                    name="paymentMode"
+                    value="PART"
+                    checked={paymentMethod === "PART"}
+                    disabled={isPaymentBlocked}
+                    onChange={() => {
+                      setPaymentMethod("PART");
+                      setShowPartialPayModal(true);
+                    }}
+                  />
+                  <span>Part</span>
+                </label>
+
                 <label className={`payment-pill ${isOtherSelected ? "selected" : ""} ${isPaymentBlocked ? "disabled-pill" : ""}`}>
                   <input
                     type="radio"
@@ -3265,6 +3316,9 @@ export default function PosBillingView({
         totalMinor={grandTotalMinor}
         onSelectMethod={(method, extraData) => {
           setPaymentMethod(method);
+          if (method === "PART") {
+            setShowPartialPayModal(true);
+          }
           if (extraData?.isPaid !== undefined) {
             setIsPaidChecked(extraData.isPaid);
           }
@@ -3298,9 +3352,191 @@ export default function PosBillingView({
           onConfirmSplit={(splitDetails) => {
             setPaymentMethod("PART");
             setIsPaidChecked(true);
+            setIsSplitModalOpen(false);
+            setShowPartialPayModal(true);
           }}
         />
       )}
+
+      {/* Partial Payment & Settle Modal */}
+      {showPartialPayModal && (() => {
+        const billRupees = grandTotalMinor / 100;
+        const enteredList = (["CASH", "UPI", "CARD", "DUE"] as const).map((m) => ({
+          method: m,
+          amountMinor: Math.round(Number(partialAmounts[m] || 0) * 100),
+        }));
+        const enteredMinor = enteredList.reduce((s, p) => s + p.amountMinor, 0);
+        const remainingMinor = grandTotalMinor - enteredMinor;
+        const isMatched = enteredMinor > 0 && Math.abs(remainingMinor) <= 100;
+
+        return (
+          <div className="modal-backdrop" onClick={() => !processingOrder && setShowPartialPayModal(false)}>
+            <div
+              className="modal-dialog"
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: "94%",
+                maxWidth: "460px",
+                padding: "20px",
+                background: "#ffffff",
+                color: "#0f172a",
+                borderRadius: "14px",
+                border: "1px solid #cbd5e1",
+                boxShadow: "0 20px 50px rgba(0,0,0,0.35)",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800 }}>💳 Partial Payment &amp; Settle</h3>
+                  <div style={{ fontSize: "0.78rem", color: "#64748b", marginTop: "2px" }}>
+                    Split payment across Cash, UPI, Card, or Due
+                  </div>
+                </div>
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ fontSize: "0.7rem", color: "#64748b", fontWeight: 700 }}>BILL TOTAL</div>
+                  <div style={{ fontSize: "1.1rem", fontWeight: 900, color: "#0f172a" }}>₹{billRupees.toFixed(2)}</div>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                {(
+                  [
+                    { key: "CASH", label: "💵 Cash" },
+                    { key: "UPI", label: "📱 UPI / QR" },
+                    { key: "CARD", label: "💳 Card" },
+                    { key: "DUE", label: "📝 Due / Credit" },
+                  ] as const
+                ).map((row) => (
+                  <div
+                    key={row.key}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      background: "#f8fafc",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      border: "1px solid #e2e8f0",
+                    }}
+                  >
+                    <span style={{ width: "115px", fontWeight: 700, fontSize: "0.84rem" }}>{row.label}</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="0.00"
+                      value={partialAmounts[row.key]}
+                      onChange={(e) =>
+                        setPartialAmounts((prev) => ({ ...prev, [row.key]: e.target.value }))
+                      }
+                      style={{
+                        flex: 1,
+                        padding: "7px 10px",
+                        borderRadius: "6px",
+                        border: "1px solid #cbd5e1",
+                        background: "#ffffff",
+                        fontWeight: 700,
+                        fontSize: "0.9rem",
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const otherMinor = enteredList
+                          .filter((x) => x.method !== row.key)
+                          .reduce((s, x) => s + x.amountMinor, 0);
+                        const fill = Math.max(0, grandTotalMinor - otherMinor) / 100;
+                        setPartialAmounts((prev) => ({
+                          ...prev,
+                          [row.key]: fill > 0 ? fill.toFixed(2) : "",
+                        }));
+                      }}
+                      style={{
+                        padding: "6px 8px",
+                        borderRadius: "6px",
+                        border: "1px solid #cbd5e1",
+                        background: "#ffffff",
+                        color: "#2563eb",
+                        fontWeight: 700,
+                        fontSize: "0.72rem",
+                        cursor: "pointer",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Fill Rem
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <div
+                style={{
+                  marginTop: "12px",
+                  padding: "10px 12px",
+                  borderRadius: "8px",
+                  background: isMatched ? "#f0fdf4" : "#fff7ed",
+                  border: isMatched ? "1px solid #86efac" : "1px solid #fed7aa",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  fontSize: "0.82rem",
+                  fontWeight: 700,
+                }}
+              >
+                <span>Entered: ₹{(enteredMinor / 100).toFixed(2)}</span>
+                <span style={{ color: isMatched ? "#15803d" : "#c2410c" }}>
+                  {remainingMinor === 0
+                    ? "Exact Match ✓"
+                    : remainingMinor > 0
+                    ? `Remaining: ₹${(remainingMinor / 100).toFixed(2)}`
+                    : `Excess: ₹${(Math.abs(remainingMinor) / 100).toFixed(2)}`}
+                </span>
+              </div>
+
+              <div style={{ display: "flex", gap: "8px", marginTop: "14px" }}>
+                <button
+                  type="button"
+                  onClick={() => setShowPartialPayModal(false)}
+                  disabled={processingOrder}
+                  style={{
+                    flex: 1,
+                    padding: "10px",
+                    borderRadius: "8px",
+                    border: "1px solid #cbd5e1",
+                    background: "#f8fafc",
+                    color: "#334155",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={processingOrder || !isMatched}
+                  onClick={() => {
+                    const validPayments = enteredList.filter((p) => p.amountMinor > 0);
+                    setPaymentMethod("PART");
+                    setIsPaidChecked(true);
+                    handlePrintAndEBill(validPayments);
+                  }}
+                  style={{
+                    flex: 2,
+                    padding: "10px",
+                    borderRadius: "8px",
+                    border: "none",
+                    background: isMatched ? "#16a34a" : "#94a3b8",
+                    color: "#ffffff",
+                    fontWeight: 800,
+                    cursor: isMatched ? "pointer" : "not-allowed",
+                  }}
+                >
+                  {processingOrder ? "Settling..." : "✓ Settle & Print Bill"}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Discount Modal */}
       <PosDiscountModal
