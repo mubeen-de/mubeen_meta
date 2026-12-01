@@ -2032,10 +2032,14 @@ export default function PosBillingView({
                     <span>🧑‍🍳 {waiterName}</span>
                   </button>
                 </div>
+              ) : orderMode === "PICKUP" ? (
+                <div className="petpooja-mode-badge-wrap">
+                  <span className="petpooja-mode-badge">Pick Up</span>
+                </div>
               ) : (
                 <div className="petpooja-mode-badge-wrap" style={{ flexWrap: "wrap", gap: "4px" }}>
                   {[
-                    { id: "PARCEL" as PriceChannel, label: orderMode === "PICKUP" ? "Pick Up" : "Direct" },
+                    { id: "PARCEL" as PriceChannel, label: "Direct" },
                     { id: "SWIGGY" as PriceChannel, label: "Swiggy" },
                     { id: "ZOMATO" as PriceChannel, label: "Zomato" },
                   ].map((ch) => (
