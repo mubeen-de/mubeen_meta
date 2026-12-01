@@ -440,16 +440,83 @@ ordersRouter.get("/orders/live", requireAuth, async (req: AuthedRequest, res) =>
     const activeOrders = await prisma.order.findMany({
       where: {
         outletId,
-        status: { in: ["DRAFT", "PLACED", "CONFIRMED", "KOT_CREATED", "IN_PREPARATION", "READY", "SERVED", "HANDED_OVER", "OUT_FOR_DELIVERY"] },
+        OR: [
+          { status: { in: ["DRAFT", "PLACED", "CONFIRMED", "KOT_CREATED", "IN_PREPARATION", "READY", "SERVED", "HANDED_OVER", "OUT_FOR_DELIVERY"] } },
+          { kotTickets: { some: { status: { in: ["QUEUED", "KOT_CREATED", "PENDING", "PREPARING", "IN_PREPARATION", "READY"] } } } },
+        ],
       },
       include: {
-        orderItems: true,
-        diningTable: true,
+        orderItems: {
+          where: { isVoided: false },
+          include: { menuItem: { select: { name: true } } },
+        },
+        diningTable: { select: { id: true, tableNumber: true } },
+        kotTickets: { select: { id: true, ticketNumber: true, status: true, createdAt: true } },
       },
       orderBy: { createdAt: "desc" },
     });
 
-    res.status(200).json(activeOrders);
+    const customerIds = Array.from(new Set(activeOrders.map((o) => o.customerId).filter(Boolean))) as string[];
+    const [outlet, customers] = await Promise.all([
+      prisma.outlet.findUnique({ where: { id: outletId }, select: { name: true } }).catch(() => null),
+      customerIds.length > 0
+        ? prisma.customer.findMany({
+            where: { id: { in: customerIds } },
+            select: { id: true, name: true, phone: true, address: true },
+          }).catch(() => [])
+        : Promise.resolve([]),
+    ]);
+    const custMap = new Map(customers.map((c) => [c.id, c]));
+
+    const serialized = activeOrders.map((o) => {
+      const cust = o.customerId ? custMap.get(o.customerId) : null;
+      const ordNumUpper = String(o.orderNumber || "").toUpperCase();
+      const ch = o.channel
+        ? o.channel.toUpperCase()
+        : ordNumUpper.startsWith("SWIGGY-")
+        ? "SWIGGY"
+        : ordNumUpper.startsWith("ZOMATO-")
+        ? "ZOMATO"
+        : null;
+      return {
+        id: o.id,
+        orderNumber: o.orderNumber,
+        orderType: o.orderType,
+        channel: ch,
+        externalOrderId: o.externalOrderId || null,
+        status: o.status,
+        isPaid: Boolean(o.settledAt) || o.status === "COMPLETED",
+        subtotalMinor: String(o.subtotal ?? 0),
+        taxTotalMinor: String(o.taxTotal ?? 0),
+        grandTotalMinor: String(o.grandTotal ?? 0),
+        tableNumber: o.diningTable?.tableNumber || null,
+        covers: o.covers || null,
+        riderName: o.riderName || null,
+        riderPhone: o.riderPhone || null,
+        customerOtp: o.customerOtp || null,
+        customerName: cust?.name || null,
+        customerPhone: cust?.phone || null,
+        customerAddress: cust?.address || null,
+        outletName: outlet?.name || null,
+        createdAt: o.createdAt,
+        updatedAt: o.updatedAt,
+        kotTickets: o.kotTickets.map((k) => ({
+          id: k.id,
+          ticketNumber: k.ticketNumber,
+          status: k.status,
+        })),
+        items: o.orderItems.map((it) => ({
+          id: it.id,
+          name: it.menuItem?.name || "Item",
+          quantity: it.quantity,
+          unitPriceMinor: String(it.unitPrice ?? 0),
+          subtotalMinor: String(it.subtotal ?? 0),
+          notes: it.notes || null,
+        })),
+      };
+    });
+
+    res.status(200).json(serialized);
   } catch (err) {
     console.error("Error fetching live orders:", err);
     res.status(500).json({ error: "Failed to fetch live orders" });
