@@ -3113,10 +3113,11 @@ export default function PosBillingView({
                   color: "#ffffff",
                   border: "none",
                   borderRadius: "6px",
-                  padding: "0 12px",
+                  padding: "10px 8px",
                   fontWeight: 800,
-                  fontSize: "0.82rem",
-                  cursor: isPaymentBlocked ? "not-allowed" : "pointer",
+                  fontSize: "0.8rem",
+                  cursor: (processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked) ? "not-allowed" : "pointer",
+                  opacity: (processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked) ? 0.5 : 1,
                   whiteSpace: "nowrap",
                 }}
               >
@@ -6094,8 +6095,8 @@ export default function PosBillingView({
 
         .cart-cta-buttons {
           display: grid;
-          grid-template-columns: 80px 1fr 1fr;
-          gap: 8px;
+          grid-template-columns: 68px 1fr 1fr 1fr;
+          gap: 6px;
         }
         .btn-hold-cart {
           background: rgba(245, 158, 11, 0.15);
