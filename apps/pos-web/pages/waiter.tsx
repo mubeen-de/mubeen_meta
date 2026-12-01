@@ -3489,7 +3489,7 @@ export default function WaiterDashboard() {
 
                 {Number(bill.dueMinor) > 0 ? (() => {
                   const billOwnerId = billTable.currentOrder?.waiterId || billTable.waiterId;
-                  const isOtherBillOwner = !isManagerOrAdmin && Boolean(billOwnerId && me?.userId && billOwnerId !== me.userId);
+                  const isOtherBillOwner = isWaiterOnly && Boolean(billOwnerId && me?.userId && billOwnerId !== me.userId);
                   if (isOtherBillOwner) {
                     return (
                       <div className="bg-amber-950/40 border border-amber-800/40 rounded-lg p-2.5 text-center text-[11px] text-amber-300 font-semibold">
