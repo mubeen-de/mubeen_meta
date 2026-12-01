@@ -38,9 +38,13 @@ ordersRouter.post("/orders/print-direct", requireAuth, async (req: AuthedRequest
     kind === "KOT" &&
     (payload?.target === "DINEIN_KOT" ||
       String(payload?.orderType || "").toUpperCase().includes("DINE"));
+  const isWaiterBill = kind === "BILL" && payload?.target === "WAITER_BILL";
   const explicitPrinterName = String(req.body?.printerName || "").trim();
   const dineInPrinterName = String(process.env.DINEIN_KOT_PRINTER_NAME || "").trim();
-  const printerName = explicitPrinterName || (isDineInKot ? dineInPrinterName : "");
+  const waiterBillPrinterName = String(process.env.WAITER_BILL_PRINTER_NAME || "").trim();
+  const printerName =
+    explicitPrinterName ||
+    (isWaiterBill ? waiterBillPrinterName : isDineInKot ? dineInPrinterName : "");
   const printerIp = String(req.body?.printerIp || process.env.THERMAL_PRINTER_IP || "").trim();
   const printerPort = Number(req.body?.printerPort || process.env.THERMAL_PRINTER_PORT || 9100);
 

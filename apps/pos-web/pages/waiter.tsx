@@ -3480,6 +3480,7 @@ export default function WaiterDashboard() {
                       grandTotalMinor: grandNum,
                       paymentMethod: Number(bill.dueMinor || 0) <= 0 ? paymentMethod : "Pending",
                       baseFontPx: getSavedReceiptFontSize(16),
+                      target: "WAITER_BILL",
                     });
                     const printedTableNum = billTable.tableNumber;
                     setBillTable(null);

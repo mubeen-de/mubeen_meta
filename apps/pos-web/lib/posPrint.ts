@@ -47,6 +47,7 @@ export interface ThermalReceiptPayload {
   cashTenderedRupees?: number;
   changeDueRupees?: number;
   baseFontPx?: number;
+  target?: "DEFAULT" | "WAITER_BILL";
 }
 
 export interface ThermalKotItem {
