@@ -3326,6 +3326,7 @@ export default function PosBillingView({
                 className="btn-print-duplicate"
                 onClick={() => {
                   printThermalBill(receiptModal, receiptFontSize);
+                  setReceiptModal(null);
                 }}
               >
                 🖨️ Print Receipt

@@ -3481,6 +3481,10 @@ export default function WaiterDashboard() {
                       paymentMethod: Number(bill.dueMinor || 0) <= 0 ? paymentMethod : "Pending",
                       baseFontPx: getSavedReceiptFontSize(16),
                     });
+                    const printedTableNum = billTable.tableNumber;
+                    setBillTable(null);
+                    setBill(null);
+                    showPickupNotification(`🖨️ Bill for Table ${printedTableNum} sent to printer!`);
                   }}
                   className="w-full rounded-xl py-2.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-md transition-all"
                 >

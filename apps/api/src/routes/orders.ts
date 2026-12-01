@@ -20,12 +20,34 @@ import { restoreItemPortionOnVoid } from "../orchestration/item-stock-depletion"
 import { settleOrderCommand } from "../orchestration/settle-order";
 import { TaxEngine } from "@kapmeta/finance";
 import { dissolveMergeGroupForTable, expandMergeMemberIds, findLiveOrdersOnTables, occupyMergeMembers, resolveAnchorTable, stampOrderMergeLabel } from "../orchestration/table-merge";
+import { formatEscPosBill, formatEscPosKot, sendRawToThermalPrinter } from "../services/direct-printer";
 
 const orderRepo = new PrismaOrderRepository(prisma);
 const menuPriceLookup = new PrismaMenuPriceLookup(prisma);
 const modifierPriceLookup = new PrismaModifierPriceLookup(prisma);
 
 export const ordersRouter = Router();
+
+// POST /orders/print-direct - Silent direct ESC/POS printing to LAN thermal printer (e.g. JP KOT & BILL)
+ordersRouter.post("/orders/print-direct", requireAuth, async (req: AuthedRequest, res) => {
+  const printerIp = String(req.body?.printerIp || process.env.THERMAL_PRINTER_IP || "").trim();
+  const printerPort = Number(req.body?.printerPort || process.env.THERMAL_PRINTER_PORT || 9100);
+  const kind = String(req.body?.kind || "BILL").toUpperCase();
+  const payload = req.body?.payload;
+
+  if (!printerIp || !payload) {
+    return res.status(200).json({ ok: false, printed: false, reason: "NO_PRINTER_CONFIGURED" });
+  }
+
+  try {
+    const raw = kind === "KOT" ? formatEscPosKot(payload) : formatEscPosBill(payload);
+    await sendRawToThermalPrinter(printerIp, printerPort, raw);
+    res.status(200).json({ ok: true, printed: true, printerIp, printerPort });
+  } catch (err: any) {
+    console.warn(`[print-direct] Failed to reach ${printerIp}:${printerPort}:`, err?.message || err);
+    res.status(200).json({ ok: false, printed: false, reason: err?.message || "PRINTER_UNREACHABLE" });
+  }
+});
 
 // GET /orders - List orders with optional filters.
 // Returns an envelope ({ orders, total, page, limit }) because the orders

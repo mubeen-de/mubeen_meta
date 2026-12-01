@@ -1,7 +1,9 @@
+import { authedFetch } from "./auth";
+
 /**
  * Shared thermal receipt & KOT slip printing utilities for KapMeta POS.
- * Uses a painted off-screen iframe instead of window.open popups so browser
- * popup blockers and window.onload/close races never produce blank paper.
+ * Attempts direct silent LAN thermal printing first, and falls back to a
+ * painted off-screen iframe if no LAN thermal printer is reachable.
  */
 
 export interface ThermalReceiptItem {
@@ -374,8 +376,33 @@ export function buildThermalReceiptHtml(bill: ThermalReceiptPayload): string {
 </html>`;
 }
 
+async function tryDirectThermalPrint(kind: "BILL" | "KOT", payload: unknown): Promise<boolean> {
+  try {
+    let printerIp: string | undefined;
+    try {
+      printerIp = localStorage.getItem("kapmeta_thermal_printer_ip") || undefined;
+    } catch {}
+    const res = await authedFetch("/orders/print-direct", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, payload, printerIp }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return Boolean(data?.printed);
+    }
+  } catch {
+    // Fallback to browser iframe print
+  }
+  return false;
+}
+
 export function printThermalReceipt(bill: ThermalReceiptPayload): void {
-  printHtmlDocument(buildThermalReceiptHtml(bill));
+  tryDirectThermalPrint("BILL", bill).then((printed) => {
+    if (!printed) {
+      printHtmlDocument(buildThermalReceiptHtml(bill));
+    }
+  });
 }
 
 export function buildThermalKotHtml(kot: ThermalKotPayload): string {
@@ -451,5 +478,9 @@ export function buildThermalKotHtml(kot: ThermalKotPayload): string {
 }
 
 export function printThermalKot(kot: ThermalKotPayload): void {
-  printHtmlDocument(buildThermalKotHtml(kot));
+  tryDirectThermalPrint("KOT", kot).then((printed) => {
+    if (!printed) {
+      printHtmlDocument(buildThermalKotHtml(kot));
+    }
+  });
 }
