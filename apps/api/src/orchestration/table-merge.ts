@@ -198,7 +198,6 @@ export async function foldOrdersInto(
     where: { id: survivor.id },
     data: {
       diningTableId: primaryTable.id,
-      table_number: primaryTable.tableNumber,
     },
   });
 }
@@ -243,12 +242,6 @@ export async function stampOrderMergeLabel(
     select: { id: true, tableNumber: true },
   });
   const label = formatMergedTableLabel(rows.map((r: any) => r.tableNumber));
-  if (label) {
-    await prisma.order.update({
-      where: { id: orderId },
-      data: { table_number: label },
-    }).catch(() => {});
-  }
   return { ids: rows.map((r: any) => r.id), label };
 }
 
