@@ -2888,60 +2888,6 @@ export default function PosBillingView({
               </div>
             )}
 
-            {/* Cash Tender & Change Due Strip */}
-            {paymentMethod === "CASH" && (
-              <div className="cash-tender-strip">
-                <div className="cash-tender-inputs">
-                  <span className="cash-tender-label">💵 Tendered:</span>
-                  <div className="cash-input-wrap">
-                    <span>₹</span>
-                    <input
-                      type="number"
-                      placeholder={(grandTotalMinor / 100).toFixed(0)}
-                      value={cashTendered}
-                      disabled={isPaymentBlocked}
-                      onChange={(e) => setCashTendered(e.target.value === "" ? "" : Number(e.target.value))}
-                    />
-                  </div>
-                  <div className="cash-chips">
-                    <button
-                      type="button"
-                      className="cash-chip exact"
-                      disabled={isPaymentBlocked}
-                      onClick={() => setCashTendered(Math.ceil(grandTotalMinor / 100))}
-                    >
-                      Exact (₹{Math.ceil(grandTotalMinor / 100)})
-                    </button>
-                    {[100, 200, 500, 2000].map((denom) => {
-                      if (denom >= Math.ceil(grandTotalMinor / 100) || denom === 500) {
-                        return (
-                          <button
-                            key={denom}
-                            type="button"
-                            className="cash-chip"
-                            disabled={isPaymentBlocked}
-                            onClick={() => setCashTendered(denom)}
-                          >
-                            ₹{denom}
-                          </button>
-                        );
-                      }
-                      return null;
-                    })}
-                  </div>
-                </div>
-
-                {typeof cashTendered === "number" && (
-                  <div className="change-due-box">
-                    <span>Change Due:</span>
-                    <strong className={changeDueRupees > 0 ? "due-positive" : "due-exact"}>
-                      ₹{changeDueRupees.toFixed(2)}
-                    </strong>
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* Bottom Primary CTAs (Sticky & Always Visible) */}
             <div className="cart-cta-buttons">
               <button
