@@ -326,10 +326,23 @@ router.post([
 ], async (req, res) => {
   try {
     const channelParam = (req.params.channel || (req.path.includes("swiggy") ? "SWIGGY" : "ZOMATO")).toUpperCase();
-    const { externalOrderId, externalEventId, customer, items, rider, otp } = req.body;
+    const { externalEventId, items, rider, otp } = req.body;
+    const externalOrderId = req.body.externalOrderId ?? req.body.order_id ?? req.body.orderId;
+    const customer = req.body.customer ?? (
+      req.body.customer_name || req.body.customer_phone
+        ? { name: req.body.customer_name, phone: req.body.customer_phone }
+        : undefined
+    );
+    const packagingChargeMinor =
+      req.body.packagingChargeMinor != null
+        ? Math.max(0, Number(req.body.packagingChargeMinor))
+        : req.body.packaging_charge != null
+        ? Math.max(0, Math.round(Number(req.body.packaging_charge) * 100))
+        : 0;
+    const paymentMode = String(req.body.paymentMode ?? req.body.payment_mode ?? channelParam);
 
     if (!externalOrderId) {
-      res.status(400).json({ error: "externalOrderId is required" });
+      res.status(400).json({ error: "externalOrderId (or order_id) is required" });
       return;
     }
 
@@ -378,14 +391,27 @@ router.post([
     const defaultItem = outletMenuItems[0];
 
     const lines = rawItems.map((it: any) => {
-      const matched = outletMenuItems.find(
-        (m) => m.name.toLowerCase() === (it.name || "").toLowerCase()
-      ) || defaultItem;
+      const targetId = String(it.menuItemId || it.item_id || it.id || "").trim();
+      const targetName = String(it.name || "").trim().toLowerCase();
+      const matched =
+        (targetId ? outletMenuItems.find((m) => m.id === targetId) : undefined) ||
+        (targetName ? outletMenuItems.find((m) => m.name.toLowerCase() === targetName) : undefined) ||
+        (targetName ? outletMenuItems.find((m) => m.name.toLowerCase().includes(targetName)) : undefined) ||
+        defaultItem;
+
+      const resolvedPriceMinor =
+        it.priceMinor != null
+          ? Number(it.priceMinor)
+          : it.price != null
+          ? Math.round(Number(it.price) * 100)
+          : matched
+          ? Number(matched.price) * 100
+          : 25000;
 
       return {
         menuItemId: matched?.id || defaultItem?.id,
-        quantity: Number(it.quantity || 1),
-        unitPriceMinor: Number(it.priceMinor || (matched ? Number(matched.price) * 100 : 25000)),
+        quantity: Number(it.quantity ?? it.qty ?? 1),
+        unitPriceMinor: resolvedPriceMinor,
         name: it.name || matched?.name || "Aggregator Item",
       };
     }).filter((l) => l.menuItemId);
@@ -399,9 +425,12 @@ router.post([
       });
     }
 
-    const subtotal = lines.reduce((s, l) => s + BigInt(l.unitPriceMinor) * BigInt(l.quantity), 0n);
-    const tax = (subtotal * 5n) / 100n;
-    const grandTotal = subtotal + tax;
+    const itemsSubtotal = lines.reduce((s, l) => s + BigInt(l.unitPriceMinor) * BigInt(l.quantity), 0n);
+    const inclusiveTotal = itemsSubtotal + BigInt(packagingChargeMinor);
+    const subtotal = (inclusiveTotal * 100n) / 105n;
+    const cgst = (subtotal * 25n) / 1000n;
+    const tax = cgst * 2n;
+    const grandTotal = inclusiveTotal;
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -480,6 +509,48 @@ router.post([
     const { onOrderConfirmed } = await import("../orchestration/order-lifecycle");
     await onOrderConfirmed(createdOrder.id, prisma).catch(() => {});
 
+    // 5b. Auto-print generated Station KOT slips (non-blocking if printer offline)
+    let createdKots: any[] = [];
+    try {
+      createdKots = await prisma.kOTTicket.findMany({
+        where: { orderId: createdOrder.id },
+        include: {
+          station: true,
+          kotItems: { include: { menuItem: { select: { name: true } } } },
+        },
+      });
+    } catch {
+      createdKots = [];
+    }
+
+    if (createdKots.length > 0 && req.body.skipPrint !== true) {
+      import("../services/direct-printer")
+        .then(async ({ formatEscPosKot, sendRawToThermalPrinter, sendRawToWindowsPrinter }) => {
+          const printerIp = process.env.THERMAL_PRINTER_IP || "";
+          const printerPort = Number(process.env.THERMAL_PRINTER_PORT || 9100);
+          const winPrinter = process.env.PICKUP_KOT_PRINTER_NAME || process.env.THERMAL_PRINTER_NAME || "";
+          for (const kot of createdKots) {
+            const raw = formatEscPosKot({
+              ticketNumber: kot.ticketNumber,
+              orderType: channelParam,
+              tableOrTag: String(externalOrderId),
+              stationOrCaptainValue: kot.station?.name || "Kitchen",
+              createdAt: createdOrder.createdAt?.toISOString?.() || new Date().toISOString(),
+              items: (kot.kotItems || []).map((ki: any) => ({
+                name: ki.menuItem?.name || "Item",
+                quantity: Number(ki.quantity || 1),
+              })),
+            });
+            if (printerIp) {
+              await sendRawToThermalPrinter(printerIp, printerPort, raw).catch(() => {});
+            } else if (winPrinter) {
+              await sendRawToWindowsPrinter(winPrinter, raw).catch(() => {});
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
     // 6. Record Immutable Webhook Audit Log
     await prisma.auditLog.create({
       data: {
@@ -495,6 +566,8 @@ router.post([
           orderId: createdOrder.id,
           orderNumber: createdOrder.orderNumber,
           customer: customer || null,
+          packagingChargeMinor,
+          paymentMode,
         },
         createdAt: new Date(),
       },
@@ -510,6 +583,8 @@ router.post([
         channel: channelParam,
         status: "CONFIRMED",
         grandTotalMinor: String(grandTotal),
+        packagingChargeMinor,
+        paymentMode,
       });
       broadcast(outletId, "kot.created", {
         orderId: createdOrder.id,
@@ -523,6 +598,10 @@ router.post([
       orderNumber: createdOrder.orderNumber,
       status: "CONFIRMED",
       externalOrderId,
+      packagingChargeMinor,
+      paymentMode,
+      kotCount: createdKots.length,
+      kotStations: createdKots.map((k: any) => k.station?.name || "Kitchen"),
     });
   } catch (err: any) {
     console.error("Error processing aggregator webhook:", err);

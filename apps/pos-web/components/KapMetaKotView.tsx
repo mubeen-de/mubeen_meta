@@ -40,6 +40,7 @@ export interface KapMetaKotViewProps {
   // rendered by components/KotHistoryView.tsx). This board stays the live
   // KDS work surface; the list is a separate, filterable history screen.
   onOpenKotList?: () => void;
+  onFullscreenChange?: (isFullscreen: boolean) => void;
 }
 
 // Clean empty reference set - live tickets are provisioned from PostgreSQL kot_tickets
@@ -49,7 +50,7 @@ export const KITCHEN_DEPARTMENTS = [
   { id: "all", name: "All Kitchen Stations", tvLabel: "Master Screen (All)", code: "ALL", icon: "🌐" },
   { id: "chinese", name: "Chinese Kitchen", tvLabel: "TV 1: Chinese", code: "CHINESE", icon: "🥢" },
   { id: "cafe", name: "Continental & Cafe", tvLabel: "TV 2: Continental & Cafe", code: "CONTINENTAL_CAFE", icon: "☕" },
-  { id: "indian", name: "Indian & Tandoor", tvLabel: "TV 3: Indian & Tandoor", code: "INDIAN_MAIN", icon: "🍛" },
+  { id: "indian", name: "Dosa Dep", tvLabel: "TV 3: Dosa Dep", code: "INDIAN_MAIN", icon: "🥘" },
   { id: "south", name: "South Indian & Pantry", tvLabel: "TV 4: South Indian & Pantry", code: "SOUTH_INDIAN", icon: "🥞" },
 ];
 
@@ -84,6 +85,7 @@ export default function KapMetaKotView({
   onUpdateStatus,
   onBackToPos,
   onOpenKotList,
+  onFullscreenChange,
 }: KapMetaKotViewProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"ORDER_VIEW" | "KOT_VIEW">("KOT_VIEW");
@@ -189,12 +191,27 @@ export default function KapMetaKotView({
     setShowCategoryTvModal(false);
   };
 
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      onFullscreenChange?.(active);
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, [onFullscreenChange]);
+
   const toggleFullscreen = () => {
+    const next = !isFullscreen;
+    setIsFullscreen(next);
+    onFullscreenChange?.(next);
     try {
-      if (!document.fullscreenElement) {
-        document.documentElement.requestFullscreen().catch(() => {});
-      } else {
-        document.exitFullscreen().catch(() => {});
+      if (next && !document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else if (!next && document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
       }
     } catch {}
   };
@@ -433,34 +450,43 @@ export default function KapMetaKotView({
     });
   };
 
-  // Filtered tickets
+  // Filtered tickets (hide SERVED/CANCELLED from live board unless searching by KOT/Order no., newest first)
   const filteredTickets = useMemo(() => {
-    return tickets.filter((t) => {
-      const qLower = quickSearchText.trim().toLowerCase();
-      const qClean = qLower.replace(/^(kot\s*#?\s*|#\s*)/i, "").trim();
-      const qSuffix = qClean.replace(/^kot-/i, "").trim();
+    const qLower = quickSearchText.trim().toLowerCase();
+    return tickets
+      .filter((t) => {
+        if (!qLower && (t.status === "SERVED" || t.status === "CANCELLED")) {
+          return false;
+        }
+        const qClean = qLower.replace(/^(kot\s*#?\s*|#\s*)/i, "").trim();
+        const qSuffix = qClean.replace(/^kot-/i, "").trim();
 
-      const matchQuery =
-        !qLower ||
-        String(t.kotNo).toLowerCase().includes(qLower) ||
-        (qClean && String(t.kotNo).toLowerCase().includes(qClean)) ||
-        (qSuffix && qSuffix.length >= 2 && String(t.kotNo).toLowerCase().includes(qSuffix)) ||
-        (t.id && (t.id.toLowerCase().includes(qClean) || t.id.toLowerCase().includes(qLower))) ||
-        (t.orderTag && t.orderTag.toLowerCase().includes(qClean || qLower)) ||
-        t.items.some((i) => i.name.toLowerCase().includes(qLower) || (qClean && i.name.toLowerCase().includes(qClean)));
+        const matchQuery =
+          !qLower ||
+          String(t.kotNo).toLowerCase().includes(qLower) ||
+          (qClean && String(t.kotNo).toLowerCase().includes(qClean)) ||
+          (qSuffix && qSuffix.length >= 2 && String(t.kotNo).toLowerCase().includes(qSuffix)) ||
+          (t.id && (t.id.toLowerCase().includes(qClean) || t.id.toLowerCase().includes(qLower))) ||
+          (t.orderTag && t.orderTag.toLowerCase().includes(qClean || qLower)) ||
+          t.items.some((i) => i.name.toLowerCase().includes(qLower) || (qClean && i.name.toLowerCase().includes(qClean)));
 
-      const tType = String(t.orderType || "").toUpperCase();
-      const matchChannel =
-        channelFilter === "ALL" ||
-        tType === channelFilter ||
-        (channelFilter === "PICK_UP" && (tType === "PICK_UP" || tType === "PICKUP" || tType === "TAKEAWAY")) ||
-        (channelFilter === "DELIVERY" && (tType === "DELIVERY" || tType === "AGGREGATOR")) ||
-        (channelFilter === "DINE_IN" && tType === "DINE_IN") ||
-        (channelFilter === "SWIGGY" && tType === "SWIGGY") ||
-        (channelFilter === "ZOMATO" && tType === "ZOMATO");
+        const tType = String(t.orderType || "").toUpperCase();
+        const matchChannel =
+          channelFilter === "ALL" ||
+          tType === channelFilter ||
+          (channelFilter === "PICK_UP" && (tType === "PICK_UP" || tType === "PICKUP" || tType === "TAKEAWAY")) ||
+          (channelFilter === "DELIVERY" && (tType === "DELIVERY" || tType === "AGGREGATOR")) ||
+          (channelFilter === "DINE_IN" && tType === "DINE_IN") ||
+          (channelFilter === "SWIGGY" && tType === "SWIGGY") ||
+          (channelFilter === "ZOMATO" && tType === "ZOMATO");
 
-      return matchQuery && matchChannel;
-    });
+        return matchQuery && matchChannel;
+      })
+      .sort((a, b) => {
+        const ta = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+        const tb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+        return tb - ta;
+      });
   }, [tickets, quickSearchText, channelFilter]);
 
   // Aggregate pending items across active tickets for modern KDS batch cooking tally
@@ -495,6 +521,35 @@ export default function KapMetaKotView({
         </div>
       )}
 
+      {/* Floating Exit Fullscreen button when in TV Fullscreen mode */}
+      {isFullscreen && (
+        <button
+          type="button"
+          onClick={toggleFullscreen}
+          title="Exit TV Fullscreen"
+          style={{
+            position: "fixed",
+            top: "10px",
+            right: "10px",
+            zIndex: 9999,
+            background: "rgba(15, 23, 42, 0.85)",
+            color: "#f8fafc",
+            border: "1px solid #475569",
+            borderRadius: "8px",
+            padding: "6px 12px",
+            fontSize: "12px",
+            fontWeight: 700,
+            cursor: "pointer",
+            boxShadow: "0 4px 12px rgba(0,0,0,0.35)",
+          }}
+        >
+          ✕ Exit Fullscreen
+        </button>
+      )}
+
+      {/* Top Subheader, TV Screens Bar, Kiosk Banner & Filter Bar (hidden in TV Fullscreen) */}
+      {!isFullscreen && (
+        <>
       {/* Top Subheader: Tabs on Left, Switcher & Back on Right */}
       <div className="kot-top-navigation-bar">
         <div className="nav-tabs-left">
@@ -802,6 +857,8 @@ export default function KapMetaKotView({
           </button>
         </div>
       </div>
+        </>
+      )}
 
       {/* Main KOT Ticket Cards Matrix Grid (4 Columns) */}
       <div className="kot-cards-matrix-container">
@@ -1075,32 +1132,13 @@ export default function KapMetaKotView({
 
                     {/* Action Buttons */}
                     <div className="kds-card-footer">
-                      {card.status === "QUEUED" && (
-                        <>
-                          <button
-                            type="button"
-                            className="kds-btn kds-btn-start"
-                            onClick={() => handleStatusTransition(card.id, card.kotNo, "PREPARING")}
-                          >
-                            ▶ Start Cooking
-                          </button>
-                          <button
-                            type="button"
-                            className="kds-btn-link"
-                            onClick={() => handleStatusTransition(card.id, card.kotNo, "READY")}
-                          >
-                            Directly Mark Ready
-                          </button>
-                        </>
-                      )}
-
-                      {card.status === "PREPARING" && (
+                      {(card.status === "QUEUED" || card.status === "PREPARING") && (
                         <button
                           type="button"
                           className="kds-btn kds-btn-ready"
                           onClick={() => handleStatusTransition(card.id, card.kotNo, "READY")}
                         >
-                          🔔 Food Is Ready
+                          🔔 Food is Ready
                         </button>
                       )}
 
@@ -1351,44 +1389,16 @@ export default function KapMetaKotView({
                     </div>
                   </div>
 
-                  {/* Card Bottom Progressive Buttons: Start Cooking -> Food Is Ready -> Mark Served */}
+                  {/* Card Bottom Progressive Buttons: 1-Click Order is Ready -> Mark Served */}
                   <div className="card-footer-action-wrap" style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-                    {card.status === "QUEUED" && (
-                      <>
-                        <button
-                          type="button"
-                          className="btn-food-ready-pill"
-                          style={{ background: "#d97706", color: "#fff", fontWeight: 800 }}
-                          onClick={() => handleStatusTransition(card.id, card.kotNo, "PREPARING")}
-                        >
-                          ▶ Start Cooking
-                        </button>
-                        <button
-                          type="button"
-                          style={{
-                            background: "transparent",
-                            border: "none",
-                            color: "#64748b",
-                            fontSize: "10px",
-                            cursor: "pointer",
-                            textDecoration: "underline",
-                            padding: "2px 0",
-                          }}
-                          onClick={() => handleStatusTransition(card.id, card.kotNo, "READY")}
-                        >
-                          Directly Mark Ready
-                        </button>
-                      </>
-                    )}
-
-                    {card.status === "PREPARING" && (
+                    {(card.status === "QUEUED" || card.status === "PREPARING") && (
                       <button
                         type="button"
                         className="btn-food-ready-pill"
                         style={{ background: "#16a34a", color: "#fff", fontWeight: 800 }}
                         onClick={() => handleStatusTransition(card.id, card.kotNo, "READY")}
                       >
-                        🔔 Food Is Ready (Ready to Serve)
+                        🔔 Food is Ready
                       </button>
                     )}
 

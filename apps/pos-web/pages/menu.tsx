@@ -57,12 +57,13 @@ interface KitchenStation {
 const DEPT_CONFIGS: Record<string, { name: string; tv: string; icon: string; bg: string; color: string; border: string }> = {
   "CHINESE": { name: "Chinese Kitchen", tv: "TV 1", icon: "🥢", bg: "#fee2e2", color: "#991b1b", border: "#fca5a5" },
   "CONTINENTAL_CAFE": { name: "Continental & Cafe", tv: "TV 2", icon: "☕", bg: "#fef3c7", color: "#92400e", border: "#fcd34d" },
-  "INDIAN_MAIN": { name: "Indian & Tandoor", tv: "TV 3", icon: "🥘", bg: "#ffedd5", color: "#9a3412", border: "#fdba74" },
+  "INDIAN_MAIN": { name: "Dosa Dep", tv: "TV 3", icon: "🥘", bg: "#ffedd5", color: "#9a3412", border: "#fdba74" },
   "SOUTH_INDIAN": { name: "South Indian & Pantry", tv: "TV 4", icon: "🥞", bg: "#e0e7ff", color: "#3730a3", border: "#a5b4fc" },
 };
 
 function getDeptCodeFromName(name: string): string {
   const lower = (name || "").toLowerCase();
+  if (lower.includes("dosa dep") || (lower.includes("indian") && !lower.includes("south")) || lower.includes("tandoor")) return "INDIAN_MAIN";
   if (lower.includes("chinese") || lower.includes("momo") || lower.includes("noodle") || lower.includes("soup") || lower.includes("manchurian") || lower.includes("spring roll")) return "CHINESE";
   if (lower.includes("cafe") || lower.includes("continental") || lower.includes("pizza") || lower.includes("burger") || lower.includes("beverage") || lower.includes("coffee") || lower.includes("tea") || lower.includes("pasta") || lower.includes("sandwich") || lower.includes("fries") || lower.includes("frankie") || lower.includes("shake") || lower.includes("garlic")) return "CONTINENTAL_CAFE";
   if (lower.includes("south") || lower.includes("dosa") || lower.includes("idli") || lower.includes("idly") || lower.includes("vada") || lower.includes("pantry") || lower.includes("chat") || lower.includes("falooda") || lower.includes("softy") || lower.includes("ice cream") || lower.includes("cookies") || lower.includes("parcel")) return "SOUTH_INDIAN";
@@ -91,7 +92,7 @@ function getStationBadge(
     if (code === "CHINESE") stationName = "Chinese Kitchen";
     else if (code === "CONTINENTAL_CAFE") stationName = "Continental & Cafe";
     else if (code === "SOUTH_INDIAN") stationName = "South Indian & Pantry";
-    else stationName = "Indian & Tandoor";
+    else stationName = "Dosa Dep";
   }
 
   const code = getDeptCodeFromName(stationName);

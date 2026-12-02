@@ -49,6 +49,7 @@ export default function KitchenMonitor() {
   const [tickets, setTickets] = useState<KOTTicket[]>([]);
   const [now, setNow] = useState(Date.now());
   const [incomingAlert, setIncomingAlert] = useState<string | null>(null);
+  const [isTvFullscreen, setIsTvFullscreen] = useState(false);
   const knownTicketIdsRef = useRef<Set<string> | null>(null);
 
   // /kitchen           -> live KDS card board (real-time work surface)
@@ -224,14 +225,16 @@ export default function KitchenMonitor() {
       </Head>
 
       {/* Universal KapMeta Top Header & Window Titlebar */}
-      <KapMetaHeader
-        outletName={outletName}
-        outletCode={outletCode}
-        hideHamburgerMenu
-        onNewOrder={() => {
-          window.location.href = "/";
-        }}
-      />
+      {!isTvFullscreen && (
+        <KapMetaHeader
+          outletName={outletName}
+          outletCode={outletCode}
+          hideHamburgerMenu
+          onNewOrder={() => {
+            window.location.href = "/";
+          }}
+        />
+      )}
 
       {/* Main body: live KDS board, or the historical KOT report table */}
       {isHistoryView ? (
@@ -253,6 +256,7 @@ export default function KitchenMonitor() {
             window.location.href = "/";
           }}
           onOpenKotList={() => router.push("/kitchen?view=list")}
+          onFullscreenChange={setIsTvFullscreen}
         />
       )}
 

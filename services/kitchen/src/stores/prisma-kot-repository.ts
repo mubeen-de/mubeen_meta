@@ -57,6 +57,28 @@ export class PrismaKotRepository implements KotRepository {
     return map;
   }
 
+  async nextTicketNumbers(outletId: string, count: number): Promise<string[]> {
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const existing = await this.prisma.kOTTicket.findMany({
+      where: { outletId, createdAt: { gte: todayStart } },
+      select: { ticketNumber: true },
+    });
+    let maxSeq = 0;
+    for (const row of existing) {
+      const m = /^KOT-(\d+)$/i.exec(String(row.ticketNumber || "").trim());
+      if (m) {
+        const n = Number(m[1]);
+        if (n > maxSeq) maxSeq = n;
+      }
+    }
+    const out: string[] = [];
+    for (let i = 1; i <= count; i++) {
+      out.push(`KOT-${maxSeq + i}`);
+    }
+    return out;
+  }
+
   async createTickets(
     outletId: string,
     orderId: string,

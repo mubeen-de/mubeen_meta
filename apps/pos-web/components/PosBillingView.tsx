@@ -40,6 +40,7 @@ interface MenuItem {
   swiggyPriceMinor?: number;
   swiggyAvailable?: boolean;
   isVeg: boolean;
+  taxRate?: number;
   isStocked: boolean;
   stockQty: number;
   hasModifiers?: boolean;
@@ -100,20 +101,17 @@ export default function PosBillingView({
 
   const [orderMode, setOrderMode] = useState<"DINE_IN" | "DELIVERY" | "PICKUP">(initialMode);
   const [priceChannel, setPriceChannel] = useState<PriceChannel>(
-    initialMode === "DINE_IN" ? "DINE_IN" : initialMode === "DELIVERY" ? "PARCEL" : "ZOMATO"
+    initialMode === "DINE_IN" ? "DINE_IN" : "PARCEL"
   );
 
   // Sync price tier with order mode:
   // Dine In  -> Dine-In rates
-  // Delivery -> Parcel rates
-  // Pick Up  -> Zomato / Swiggy rates
+  // Delivery / Pick Up -> Parcel / Takeaway rates (unless explicitly switched to Zomato/Swiggy)
   useEffect(() => {
     if (orderMode === "DINE_IN") {
       setPriceChannel("DINE_IN");
-    } else if (orderMode === "DELIVERY") {
+    } else if (orderMode === "DELIVERY" || orderMode === "PICKUP") {
       setPriceChannel("PARCEL");
-    } else if (orderMode === "PICKUP") {
-      setPriceChannel("ZOMATO");
     }
   }, [orderMode]);
 
@@ -243,7 +241,7 @@ export default function PosBillingView({
   }, [tableKots, tableKitchenStage, runningItems, activeOrder]);
 
   // Payment & Settlement
-  const [taxPricingMode, setTaxPricingMode] = useState<"EXCLUSIVE" | "INCLUSIVE">("EXCLUSIVE");
+  const [taxPricingMode, setTaxPricingMode] = useState<"EXCLUSIVE" | "INCLUSIVE">("INCLUSIVE");
   const [paymentMethod, setPaymentMethod] = useState<string>("CASH");
   const [isPaidChecked, setIsPaidChecked] = useState(false);
   const [isSplitModalOpen, setIsSplitModalOpen] = useState(false);
@@ -276,13 +274,13 @@ export default function PosBillingView({
 
   // Modals & Feedback
   const [receiptModal, setReceiptModal] = useState<any | null>(null);
-  const [receiptFontSize, setReceiptFontSize] = useState<number>(16);
+  const [receiptFontSize, setReceiptFontSize] = useState<number>(10);
   const [kotFeedback, setKotFeedback] = useState<{ orderNumber: string; items: string[] } | null>(null);
 
   useEffect(() => {
     try {
       const saved = Number(localStorage.getItem("kapmeta_receipt_font_size"));
-      if ([12, 14, 16, 18].includes(saved)) setReceiptFontSize(saved);
+      if ([10, 11, 12, 14, 16, 18].includes(saved)) setReceiptFontSize(saved);
     } catch {}
   }, []);
 
@@ -313,13 +311,22 @@ export default function PosBillingView({
       customerPhone: bill.customerPhone,
       customerAddress: bill.customerAddress,
       createdAt: bill.createdAt || new Date().toISOString(),
-      items: (bill.items || []).map((it: any) => ({
-        name: it.name,
-        qty: Number(it.qty || 1),
-        unitPriceMinor: it.unitPrice !== undefined ? Number(it.unitPrice) : undefined,
-        priceMinor: Number(it.price || 0),
-      })),
-      totalSubtotalMinor: Number(bill.totalSubtotalMinor || 0),
+      items: (bill.items || []).map((it: any) => {
+        const rawLine = Number(it.price || 0);
+        const qty = Math.max(1, Number(it.qty || 1));
+        const rawUnit = it.unitPrice !== undefined ? Number(it.unitPrice) : Math.round(rawLine / qty);
+        const isTaxFree = Number(it.taxRate ?? 5) === 0;
+        const useInclusiveEx = bill.taxableSubtotalMinor !== undefined && !isTaxFree;
+        const lineMinor = useInclusiveEx ? Math.floor((rawLine * 100) / 105) : rawLine;
+        const unitMinor = useInclusiveEx ? Math.floor((rawUnit * 100) / 105) : rawUnit;
+        return {
+          name: it.name,
+          qty,
+          unitPriceMinor: unitMinor,
+          priceMinor: lineMinor,
+        };
+      }),
+      totalSubtotalMinor: Number(bill.taxableSubtotalMinor ?? bill.totalSubtotalMinor ?? 0),
       discountMinor: Number(bill.discountMinor || 0),
       discountReason: bill.discountReason,
       cgstMinor: Number(bill.cgstMinor ?? Number(bill.taxMinor || 0) / 2),
@@ -331,6 +338,7 @@ export default function PosBillingView({
       changeDueRupees: bill.cashTendered !== undefined ? Number(bill.changeDue || 0) : undefined,
       baseFontPx,
       target: bill.target || "DEFAULT",
+      showPrintDialog: Boolean(bill.showPrintDialog),
     });
   };
 
@@ -1026,6 +1034,7 @@ export default function PosBillingView({
           swiggyPriceMinor: it.swiggyPriceMinor != null ? Number(it.swiggyPriceMinor) : Number(it.priceMinor || 0),
           swiggyAvailable: it.swiggyAvailable ?? true,
           isVeg: it.isVeg ?? true,
+          taxRate: it.taxRate != null ? Number(it.taxRate) : 5,
           isStocked: typeof it.isStocked === "boolean" ? it.isStocked : (it.availability ? it.availability.isStocked : true),
           stockQty: typeof it.stockQty === "number" ? it.stockQty : (it.availability ? it.availability.stockQty : 100),
           imageUrl: it.imageUrl || it.image_url || undefined,
@@ -1412,21 +1421,49 @@ export default function PosBillingView({
   const totalSubtotalMinor = runningSubtotalMinor + cartSubtotalMinor;
   const netPayablePreTaxMinor = Math.max(0, totalSubtotalMinor - discountMinor);
 
-  // 5% GST split: 2.5% CGST + 2.5% SGST
-  // 1) Tax Exclusive: Item prices do not include GST. 5% GST added on taxable base.
-  // 2) Tax Inclusive: Item prices are MRP (inclusive of 5% GST). Base = Price / 1.05.
+  // Split items into 0% tax-exempt (e.g., Water 500 Ml) vs GST-taxed items
+  const { exemptTotalMinor, taxedTotalMinor } = useMemo(() => {
+    let exempt = 0;
+    let taxed = 0;
+    for (const r of runningItems) {
+      const catItem = catalog.find((m) => m.id === r.menuItemId || m.name === r.menuItemName);
+      const rate = Number((r as any).taxRate ?? catItem?.taxRate ?? 5);
+      if (rate === 0) exempt += r.subtotalMinor;
+      else taxed += r.subtotalMinor;
+    }
+    for (const c of cart) {
+      const rate = Number(c.item.taxRate ?? 5);
+      if (rate === 0) exempt += c.itemTotalMinor;
+      else taxed += c.itemTotalMinor;
+    }
+    return { exemptTotalMinor: exempt, taxedTotalMinor: taxed };
+  }, [runningItems, cart, catalog]);
+
+  const discountOnTaxedMinor = Math.min(discountMinor, taxedTotalMinor);
+  const discountOnExemptMinor = Math.max(0, discountMinor - discountOnTaxedMinor);
+  const netTaxedMinor = Math.max(0, taxedTotalMinor - discountOnTaxedMinor);
+  const netExemptMinor = Math.max(0, exemptTotalMinor - discountOnExemptMinor);
+
+  // 5% GST split: 2.5% CGST + 2.5% SGST (only on taxed items; 0% on water/exempt)
   const isTaxInclusive = taxPricingMode === "INCLUSIVE";
-  const displayTaxableSubtotalMinor = isTaxInclusive
-    ? Math.round(netPayablePreTaxMinor / 1.05)
-    : netPayablePreTaxMinor;
+  const taxedBaseMinor = isTaxInclusive
+    ? Math.floor((netTaxedMinor * 100) / 105)
+    : netTaxedMinor;
+  const displayTaxableSubtotalMinor = netExemptMinor + taxedBaseMinor;
 
   const cgstMinor = useMemo(
-    () => Math.round(displayTaxableSubtotalMinor * 0.025),
-    [displayTaxableSubtotalMinor]
+    () =>
+      isTaxInclusive
+        ? Math.floor((taxedBaseMinor * 25) / 1000)
+        : Math.round(taxedBaseMinor * 0.025),
+    [taxedBaseMinor, isTaxInclusive]
   );
   const sgstMinor = useMemo(
-    () => Math.round(displayTaxableSubtotalMinor * 0.025),
-    [displayTaxableSubtotalMinor]
+    () =>
+      isTaxInclusive
+        ? Math.floor((taxedBaseMinor * 25) / 1000)
+        : Math.round(taxedBaseMinor * 0.025),
+    [taxedBaseMinor, isTaxInclusive]
   );
   const taxMinor = cgstMinor + sgstMinor;
 
@@ -1589,6 +1626,7 @@ export default function PosBillingView({
             })),
             baseFontPx: receiptFontSize,
             target: "DEFAULT",
+            showPrintDialog: true,
           });
         }
         setKotFeedback({
@@ -1676,17 +1714,22 @@ export default function PosBillingView({
     setProcessingOrder(true);
     try {
       const allDisplayItems = [
-        ...runningItems.map((r) => ({
-          name: r.menuItemName,
-          qty: r.quantity,
-          unitPrice: r.unitPriceMinor,
-          price: r.subtotalMinor,
-        })),
+        ...runningItems.map((r) => {
+          const catItem = catalog.find((m) => m.id === r.menuItemId || m.name === r.menuItemName);
+          return {
+            name: r.menuItemName,
+            qty: r.quantity,
+            unitPrice: r.unitPriceMinor,
+            price: r.subtotalMinor,
+            taxRate: Number((r as any).taxRate ?? catItem?.taxRate ?? 5),
+          };
+        }),
         ...cart.map((c) => ({
           name: c.item.name,
           qty: c.quantity,
           unitPrice: c.item.priceMinor,
           price: c.itemTotalMinor,
+          taxRate: Number(c.item.taxRate ?? 5),
         })),
       ];
 
@@ -1846,7 +1889,14 @@ export default function PosBillingView({
         orderNumber,
         statusHeader: isBillOnlyMode ? "BILL" : "PAID",
         isProvisionalBill: isBillOnlyMode,
-        target: (isBillOnlyMode && orderMode === "PICKUP" ? "PICKUP_BILL" : "DEFAULT") as "DEFAULT" | "PICKUP_BILL",
+        showPrintDialog: isBillOnlyMode,
+        target: (
+          isBillOnlyMode && orderMode === "DINE_IN"
+            ? "DINEIN_BILL"
+            : isBillOnlyMode && orderMode === "PICKUP"
+            ? "PICKUP_BILL"
+            : "DEFAULT"
+        ) as "DEFAULT" | "PICKUP_BILL" | "DINEIN_BILL",
         tableNumber,
         outletName,
         outletGstin,
@@ -1882,9 +1932,9 @@ export default function PosBillingView({
       };
 
       if (isBillOnlyMode) {
-        // Dine-In & Pick Up Print & E-Bill: ONLY print/show the bill; keep all items open until ✓ Settle is pressed
+        // Dine-In & Pick Up Print & E-Bill: print to RP 3220 star and keep all items open until ✓ Settle is pressed
         setCart([]);
-        if (orderMode === "PICKUP") {
+        if (orderMode === "PICKUP" || orderMode === "DINE_IN") {
           printThermalBill(billPayload, receiptFontSize);
         } else {
           setReceiptModal(billPayload);
@@ -3460,8 +3510,12 @@ export default function PosBillingView({
                     <tbody>
                       {(receiptModal.items || []).map((it: any, idx: number) => {
                         const qty = Math.max(1, Number(it.qty || 1));
-                        const lineMinor = Number(it.price || 0);
-                        const unitMinor = it.unitPrice !== undefined ? Number(it.unitPrice) : Math.round(lineMinor / qty);
+                        const rawLine = Number(it.price || 0);
+                        const rawUnit = it.unitPrice !== undefined ? Number(it.unitPrice) : Math.round(rawLine / qty);
+                        const isTaxFree = Number(it.taxRate ?? 5) === 0;
+                        const useInclusiveEx = receiptModal.taxableSubtotalMinor !== undefined && !isTaxFree;
+                        const lineMinor = useInclusiveEx ? Math.floor((rawLine * 100) / 105) : rawLine;
+                        const unitMinor = useInclusiveEx ? Math.floor((rawUnit * 100) / 105) : rawUnit;
                         return (
                           <tr key={idx}>
                             <td style={{ padding: "4px 4px 4px 0", fontSize: `${receiptFontSize}px`, fontWeight: 600, verticalAlign: "top" }}>{it.name}</td>
@@ -3477,7 +3531,7 @@ export default function PosBillingView({
                   <div style={{ borderTop: "1px solid #0f172a", margin: "6px 0" }} />
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${receiptFontSize}px`, fontWeight: 600 }}>
                     <span>Total Qty: {totalQty}</span>
-                    <span>Sub Total &nbsp; {(receiptModal.totalSubtotalMinor / 100).toFixed(2)}</span>
+                    <span>Sub Total &nbsp; {((receiptModal.taxableSubtotalMinor ?? receiptModal.totalSubtotalMinor) / 100).toFixed(2)}</span>
                   </div>
                   {receiptModal.discountMinor > 0 && (
                     <div style={{ display: "flex", justifyContent: "space-between", fontSize: `${subFont}px`, fontWeight: 600 }}>
@@ -6451,7 +6505,7 @@ export default function PosBillingView({
           margin: 14px;
           border: 1px dashed #64748b;
           box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-          font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+          font-family: Verdana, Geneva, 'Segoe UI', Arial, sans-serif;
           font-variant-numeric: tabular-nums;
         }
         .receipt-header {

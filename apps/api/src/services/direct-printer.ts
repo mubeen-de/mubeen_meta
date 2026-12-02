@@ -16,11 +16,17 @@ const CMD_SIZE_DOUBLE_H = `${GS}!\x01`;
 const CMD_SIZE_LARGE = `${GS}!\x11`;
 const CMD_CUT = `${GS}V\x42\x00`;
 
-const LINE_WIDTH = 48;
+const LINE_WIDTH = 42;
+
+function visibleLen(str: string): number {
+  return str.replace(/\x1b[\s\S]{1,2}|\x1d[\s\S]{1,2}/g, "").length;
+}
 
 function padRow(left: string, right: string, width = LINE_WIDTH): string {
-  const l = left.slice(0, Math.max(0, width - right.length - 1));
-  const spaces = Math.max(1, width - l.length - right.length);
+  const rightVis = visibleLen(right);
+  const maxLeft = Math.max(0, width - rightVis - 1);
+  const l = visibleLen(left) > maxLeft ? left.slice(0, maxLeft) : left;
+  const spaces = Math.max(1, width - visibleLen(l) - rightVis);
   return `${l}${" ".repeat(spaces)}${right}`;
 }
 
@@ -217,7 +223,7 @@ export function formatEscPosBill(bill: any): string {
   }
 
   lines.push(divider("-"));
-  lines.push(`${CMD_BOLD_ON}Item                       Qty   Price    Amount${CMD_BOLD_OFF}`);
+  lines.push(`${CMD_BOLD_ON}Item                 Qty   Price    Amount${CMD_BOLD_OFF}`);
   lines.push(divider("-"));
 
   let totalQty = 0;
@@ -227,25 +233,25 @@ export function formatEscPosBill(bill: any): string {
     const lineMinor = Number(it.priceMinor || 0);
     const unitMinor =
       it.unitPriceMinor !== undefined ? Number(it.unitPriceMinor) : Math.round(lineMinor / qty);
-    const nameStr = String(it.name || "Item").slice(0, 25).padEnd(25, " ");
+    const nameStr = String(it.name || "Item").slice(0, 20).padEnd(20, " ");
     const qtyStr = String(qty).padStart(4, " ");
     const priceStr = moneyPlain(unitMinor).padStart(8, " ");
-    const amtStr = moneyPlain(lineMinor).padStart(9, " ");
+    const amtStr = moneyPlain(lineMinor).padStart(10, " ");
     lines.push(`${nameStr}${qtyStr}${priceStr}${amtStr}`);
   }
 
   lines.push(divider("-"));
-  lines.push(padRow(`Total Qty: ${totalQty}`, `Sub Total   ${moneyPlain(bill.totalSubtotalMinor)}`));
+  lines.push(padRow(`Total Qty: ${totalQty}`, `Sub Total ${moneyPlain(bill.totalSubtotalMinor).padStart(10, " ")}`));
   if (Number(bill.packagingChargeMinor || 0) > 0) {
-    lines.push(padRow("Packaging Charge", moneyPlain(bill.packagingChargeMinor)));
+    lines.push(padRow("Packaging Charge", moneyPlain(bill.packagingChargeMinor).padStart(10, " ")));
   }
   if (Number(bill.discountMinor || 0) > 0) {
-    lines.push(padRow(`Discount (${bill.discountReason || "Courtesy"})`, `-${moneyPlain(bill.discountMinor)}`));
+    lines.push(padRow(`Discount (${bill.discountReason || "Courtesy"})`, `-${moneyPlain(bill.discountMinor)}`.padStart(10, " ")));
   }
-  lines.push(padRow("", `CGST 2.5%   ${moneyPlain(bill.cgstMinor)}`));
-  lines.push(padRow("", `SGST 2.5%   ${moneyPlain(bill.sgstMinor)}`));
+  lines.push(padRow("", `CGST 2.5% ${moneyPlain(bill.cgstMinor).padStart(10, " ")}`));
+  lines.push(padRow("", `SGST 2.5% ${moneyPlain(bill.sgstMinor).padStart(10, " ")}`));
   lines.push(divider("-"));
-  lines.push(padRow("", `Round off   ${signedMoney(bill.roundOffMinor || 0)}`));
+  lines.push(padRow("", `Round off ${signedMoney(bill.roundOffMinor || 0).padStart(10, " ")}`));
   lines.push(`${CMD_BOLD_ON}${CMD_SIZE_DOUBLE_H}${padRow("Grand Total", `Rs.${moneyPlain(bill.grandTotalMinor)}`)}${CMD_SIZE_NORMAL}${CMD_BOLD_OFF}`);
 
   if (!isDineIn && bill.paymentMethod) {

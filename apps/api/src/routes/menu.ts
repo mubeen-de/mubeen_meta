@@ -651,6 +651,7 @@ router.get("/availability", requireAuth, requirePermission("menu.read"), async (
           swiggyPriceMinor: swiggyPriceMinor.toString(),
           swiggyAvailable: ch?.swiggy_available ?? true,
           isVeg: item.isVeg,
+          taxRate: Number(item.taxRate ?? 5),
           imageUrl: (item as any).imageUrl || null,
         };
       })

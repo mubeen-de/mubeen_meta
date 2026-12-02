@@ -12,8 +12,8 @@ interface ForgotPasswordModalProps {
 const DEMO_PRESETS = [
   { role: "Super Admin", email: "admin@hotelkapila.com", pass: "password123", pin: "1234" },
   { role: "Front Cashier", email: "cashier@hotelkapila.com", pass: "password123", pin: "1234" },
-  { role: "Kitchen Chef", email: "chef@hotelkapila.com", pass: "password123", pin: "1234" },
-  { role: "Floor Waiter", email: "waiter@hotelkapila.com", pass: "password123", pin: "1234" },
+  { role: "Kitchen Chef", email: "chef@hotelkapila.com", pass: "chef1234", pin: "1234" },
+  { role: "Floor Waiter", email: "waiter@hotelkapila.com", pass: "1234", pin: "1234" },
 ];
 
 export default function ForgotPasswordModal({

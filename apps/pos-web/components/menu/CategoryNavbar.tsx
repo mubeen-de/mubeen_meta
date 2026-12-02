@@ -116,6 +116,9 @@ export default function CategoryNavbar({
           flex-direction: column;
           gap: 10px;
           font-family: inherit;
+          height: 100%;
+          min-height: 0;
+          overflow: hidden;
         }
 
         .search-filter-toolbar {
@@ -221,6 +224,9 @@ export default function CategoryNavbar({
         .categories-list-box {
           display: flex;
           flex-direction: column;
+          flex: 1;
+          min-height: 0;
+          overflow: hidden;
         }
         .vertical-header {
           font-size: 0.6875rem;
@@ -242,7 +248,13 @@ export default function CategoryNavbar({
           display: flex;
           flex-direction: column;
           gap: 4px;
+          flex: 1;
+          min-height: 0;
           overflow-y: auto;
+          overflow-x: hidden;
+          padding-right: 4px;
+          padding-bottom: 12px;
+          scrollbar-width: thin;
         }
 
         .category-chip-btn {
@@ -276,6 +288,9 @@ export default function CategoryNavbar({
         }
         .cat-name {
           flex: 1;
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
         .cat-count-badge {
           background: rgba(255, 255, 255, 0.12);

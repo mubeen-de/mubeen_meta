@@ -11,6 +11,7 @@ import { printKotTicket } from "./printer-service";
 export interface KotRepository {
   getMenuStationIds(menuItemIds: string[]): Promise<Map<string, string | null>>;
   getStationPrinterIps(stationIds: string[]): Promise<Map<string, string | null>>;
+  nextTicketNumbers?(outletId: string, count: number): Promise<string[]>;
   createTickets(
     outletId: string,
     orderId: string,
@@ -49,9 +50,15 @@ export async function createKot(
   const groups: { stationId: string | null; ticketNumber: string; lines: KotLineInput[] }[] = [];
   const activeStationIds = Array.from(linesByStation.keys()).filter((s): s is string => s !== null);
   const printerIps = await repo.getStationPrinterIps(activeStationIds);
+  const seqNumbers = repo.nextTicketNumbers
+    ? await repo.nextTicketNumbers(input.outletId, linesByStation.size)
+    : null;
+  let seqIdx = 0;
 
   for (const [stationId, lines] of linesByStation.entries()) {
-    const ticketNumber = `KOT-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const ticketNumber =
+      seqNumbers?.[seqIdx] ?? `KOT-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    seqIdx++;
     groups.push({ stationId, ticketNumber, lines });
 
     if (stationId) {

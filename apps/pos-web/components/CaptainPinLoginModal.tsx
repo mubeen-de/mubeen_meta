@@ -18,11 +18,11 @@ interface CaptainPinLoginModalProps {
 }
 
 const STAFF_LIST: StaffProfile[] = [
-  { id: "waiter-1", name: "Ramesh (Captain 1)", role: "Captain", email: "ramesh@hotelkapila.com", avatar: "👨‍🍳" },
-  { id: "waiter-2", name: "Mahesh (Captain 2)", role: "Captain", email: "mahesh@hotelkapila.com", avatar: "🤵" },
-  { id: "waiter-3", name: "Suresh (Captain 3)", role: "Captain", email: "suresh@hotelkapila.com", avatar: "🧑‍🍳" },
-  { id: "waiter-4", name: "Rahul (Captain 4)", role: "Captain", email: "waiter@hotelkapila.com", avatar: "🧑‍🍳" },
-  { id: "cashier-1", name: "Kapila Cashier", role: "Cashier", email: "cashier@hotelkapila.com", avatar: "💳" },
+  { id: "waiter-1", name: "CP1", role: "Captain", email: "ramesh@hotelkapila.com", avatar: "👨‍🍳" },
+  { id: "waiter-2", name: "CP2", role: "Captain", email: "mahesh@hotelkapila.com", avatar: "🤵" },
+  { id: "waiter-3", name: "CP3", role: "Captain", email: "suresh@hotelkapila.com", avatar: "🧑‍🍳" },
+  { id: "waiter-4", name: "CP4", role: "Captain", email: "waiter@hotelkapila.com", avatar: "🧑‍🍳" },
+  { id: "cashier-1", name: "Biller", role: "Cashier", email: "cashier@hotelkapila.com", avatar: "💳" },
   { id: "admin-1", name: "Store Manager", role: "Manager", email: "admin@hotelkapila.com", avatar: "🛡️" },
 ];
 

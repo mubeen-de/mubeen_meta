@@ -20,6 +20,7 @@ export default function POSIndexPage() {
   const [selectedTableId, setSelectedTableId] = useState<string>("");
   const [selectedOrderId, setSelectedOrderId] = useState<string>("");
   const [selectedOrderMode, setSelectedOrderMode] = useState<"DINE_IN" | "DELIVERY" | "PICKUP">("DINE_IN");
+  const [newOrderSeq, setNewOrderSeq] = useState(0);
   const [inspectMode, setInspectMode] = useState<boolean>(false);
 
   useEffect(() => {
@@ -54,10 +55,13 @@ export default function POSIndexPage() {
 
   const handleNewOrder = () => {
     setSelectedOrderId("");
+    setInspectMode(false);
     setSelectedTable("Direct");
     setSelectedTableId("");
     setSelectedOrderMode("PICKUP");
     setViewMode("BILLING");
+    setNewOrderSeq((n) => n + 1);
+    router.replace("/", undefined, { shallow: true });
   };
 
   const handleSelectTableFromFloor = (table: any) => {
@@ -108,6 +112,7 @@ export default function POSIndexPage() {
         />
       ) : (
         <PosBillingView
+          key={`billing-${newOrderSeq}`}
           initialTable={selectedTable}
           initialTableId={selectedTableId}
           initialOrderId={selectedOrderId}

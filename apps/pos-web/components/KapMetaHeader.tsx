@@ -9,6 +9,7 @@ import HoldOrdersDrawer from "./HoldOrdersDrawer";
 import AdvanceOrderAlertBanner from "./AdvanceOrderAlertBanner";
 import { filterSidebarGroups, drawerGroupIcon } from "./Nav";
 import { useKapmetaSocket } from "../lib/useKapmetaSocket";
+import { posAudio } from "../lib/posAudio";
 
 export interface KapMetaHeaderProps {
   outletName?: string;
@@ -36,11 +37,7 @@ export default function KapMetaHeader({
   const isChef = Boolean(
     me?.roles?.some((r: string) =>
       ["KITCHEN_USER", "CHEF", "COOK", "KITCHEN"].includes(r.toUpperCase())
-    ) ||
-    (router.pathname === "/kitchen" &&
-      !me?.roles?.some((r: string) =>
-        ["SUPER_ADMIN", "ADMIN", "OUTLET_MANAGER", "MANAGER"].includes(r.toUpperCase())
-      ))
+    )
   );
   const [searchModalType, setSearchModalType] = useState<"BILL" | "KOT" | null>(null);
   const [billSearchQuery, setBillSearchQuery] = useState("");
@@ -149,8 +146,14 @@ export default function KapMetaHeader({
   }, [fetchSummaryCounts]);
 
   useKapmetaSocket(
-    () => {
+    (payload) => {
       fetchSummaryCounts();
+      if (payload?.topic === "order.created") {
+        const ch = String(payload?.data?.channel || "").toUpperCase();
+        if ((ch === "ZOMATO" || ch === "SWIGGY") && !isChef) {
+          posAudio.playNewKotAlert();
+        }
+      }
     },
     true,
     "header-hud"
@@ -252,7 +255,7 @@ export default function KapMetaHeader({
         <div className="header-left-cluster">
           <span className="online-indicator-dot" title="LAN / Cloud Connected"></span>
 
-          {!(hideHamburgerMenu || isChef || router.pathname === "/kitchen") && (
+          {!(hideHamburgerMenu || isChef) && (
             <button
               type="button"
               className="hamburger-menu-btn"

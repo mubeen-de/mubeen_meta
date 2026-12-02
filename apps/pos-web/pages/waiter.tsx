@@ -637,27 +637,6 @@ export default function WaiterDashboard() {
       const data = await res.json();
       const rows: KOTTicket[] = Array.isArray(data) ? data : Array.isArray(data?.tickets) ? data.tickets : [];
       const live = rows.filter((k) => k.status === "QUEUED" || k.status === "PREPARING" || k.status === "READY");
-      // #region agent log
-      fetch("http://127.0.0.1:7323/ingest/28c85a32-5ef1-4fe5-9437-78139f7a5bfb", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "9c675b" },
-        body: JSON.stringify({
-          sessionId: "9c675b",
-          runId: "wave2-ws",
-          hypothesisId: "F",
-          location: "waiter.tsx:fetchKots",
-          message: "waiter kitchen tickets",
-          data: {
-            gen,
-            applied: gen === kotFetchGen.current,
-            rawCount: rows.length,
-            liveCount: live.length,
-            statuses: rows.map((k) => k.status),
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       if (gen !== kotFetchGen.current) return;
       const readyNow = live.filter((k) => k.status === "READY");
       if (knownReadyKotIdsRef.current === null) {
@@ -1186,21 +1165,6 @@ export default function WaiterDashboard() {
         showPickupNotification(`KOT sent for Table ${activeTable.tableNumber}.`);
       } else {
         const errData = await res.json().catch(() => ({}));
-        // #region agent log
-        fetch("http://127.0.0.1:7323/ingest/28c85a32-5ef1-4fe5-9437-78139f7a5bfb", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "9c675b" },
-          body: JSON.stringify({
-            sessionId: "9c675b",
-            runId: "waiter-kot",
-            hypothesisId: "G",
-            location: "waiter.tsx:submitOrder:fail",
-            message: "waiter order POST failed",
-            data: { table: activeTable.tableNumber, httpStatus: res.status, error: errData.error },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         setOrderError(errData.error || "Failed to place order");
       }
     } catch (e) {
@@ -1310,26 +1274,6 @@ export default function WaiterDashboard() {
       if (detailRes.ok) {
         const detail = await detailRes.json();
         setManageOrder(detail);
-        // #region agent log
-        fetch("http://127.0.0.1:7323/ingest/28c85a32-5ef1-4fe5-9437-78139f7a5bfb", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "9c675b" },
-          body: JSON.stringify({
-            sessionId: "9c675b",
-            runId: "waiter-lifecycle",
-            hypothesisId: "H",
-            location: "waiter.tsx:openManageTable",
-            message: "manage order kitchenStatus",
-            data: {
-              table: table.tableNumber,
-              orderId: detail.id,
-              orderStatus: detail.status,
-              kitchenStatuses: (detail.items || []).map((i: any) => i.kitchenStatus),
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
       }
     } catch (e) {
       console.error("Failed to load table order", e);
@@ -1456,21 +1400,6 @@ export default function WaiterDashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sourceTableIds: mergeSourceIds, targetTableId }),
       });
-      // #region agent log
-      fetch("http://127.0.0.1:7323/ingest/28c85a32-5ef1-4fe5-9437-78139f7a5bfb", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "9c675b" },
-        body: JSON.stringify({
-          sessionId: "9c675b",
-          runId: "merge-fix",
-          hypothesisId: "Q",
-          location: "waiter.tsx:completeMerge",
-          message: "waiter merge POST /tables/merge",
-          data: { ok: res.ok, status: res.status, sourceTableIds: mergeSourceIds, targetTableId },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       if (res.ok) {
         setMergeSourceIds([]);
         setMergeMode(false);
@@ -1573,21 +1502,6 @@ export default function WaiterDashboard() {
     try {
       const tipMinor = Math.round((parseFloat(tipInput) || 0) * 100);
       const serviceChargeMinor = Math.round((parseFloat(serviceChargeInput) || 0) * 100);
-      // #region agent log
-      fetch("http://127.0.0.1:7323/ingest/28c85a32-5ef1-4fe5-9437-78139f7a5bfb", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "9c675b" },
-        body: JSON.stringify({
-          sessionId: "9c675b",
-          runId: "waiter-charges",
-          hypothesisId: "K",
-          location: "waiter.tsx:applyCharges",
-          message: "waiter applying tip/service before bill",
-          data: { orderId: bill.orderId, tipMinor, serviceChargeMinor },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       const res = await authedFetch(`/orders/${bill.orderId}/charges`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -1781,28 +1695,6 @@ export default function WaiterDashboard() {
                 customerName: customerNameInput.trim() || undefined,
               }),
             });
-            // #region agent log
-            fetch("http://127.0.0.1:7323/ingest/28c85a32-5ef1-4fe5-9437-78139f7a5bfb", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "9c675b" },
-              body: JSON.stringify({
-                sessionId: "9c675b",
-                runId: "post-merge",
-                hypothesisId: "W",
-                location: "waiter.tsx:submitPayment",
-                message: "waiter pay then settle",
-                data: {
-                  orderId: bill.orderId,
-                  tableId: billTable.id,
-                  tableNumber: billTable.tableNumber,
-                  mergeGroupId: billTable.mergeGroupId || null,
-                  settleOk: settleRes.ok,
-                  settleStatus: settleRes.status,
-                },
-                timestamp: Date.now(),
-              }),
-            }).catch(() => {});
-            // #endregion
             if (!settleRes.ok) {
               const errData = await settleRes.json().catch(() => ({}));
               showPickupNotification(errData.error || "Paid, but settle failed");
@@ -2835,11 +2727,11 @@ export default function WaiterDashboard() {
                                 title={
                                   isOtherWaitersTable
                                     ? `Print Bill (${orderWaiterName || "Captain"})`
-                                    : "Pay & Vacate"
+                                    : "Print Bill"
                                 }
                                 className="w-full rounded-xl py-2.5 text-sm font-bold transition-all shadow active:scale-95 bg-[#4f46e5] hover:bg-[#4338ca] text-white shadow-indigo-600/20"
                               >
-                                {isOtherWaitersTable ? `🖨️ Print Bill (${orderWaiterName || "Captain"})` : "Pay & Vacate"}
+                                {isOtherWaitersTable ? `🖨️ Print Bill (${orderWaiterName || "Captain"})` : "🖨️ Print Bill"}
                               </button>
                             )}
                             {table.status === "DIRTY" && (
@@ -3435,17 +3327,7 @@ export default function WaiterDashboard() {
                             <span className="text-slate-300">{s.seatNumber ? `Seat ${s.seatNumber}` : "Unassigned"}</span>
                             <span className="text-slate-400">₹{(Number(s.subtotalMinor) / 100).toFixed(2)}</span>
                             {due > 0 ? (
-                              <button
-                                onClick={() => submitPayment(due, s.seatNumber ?? undefined)}
-                                disabled={submittingPayment || hasPendingFood}
-                                className={`text-[10px] rounded-lg px-2 py-1 font-bold ${
-                                  hasPendingFood
-                                    ? "bg-slate-800 text-slate-500 cursor-not-allowed"
-                                    : "bg-emerald-700 hover:bg-emerald-600 text-white"
-                                }`}
-                              >
-                                Pay ₹{(due / 100).toFixed(2)}
-                              </button>
+                              <span className="text-[10px] text-amber-400 font-bold">Due ₹{(due / 100).toFixed(2)}</span>
                             ) : (
                               <span className="text-[10px] text-emerald-400 font-bold">Paid</span>
                             )}
@@ -3526,12 +3408,17 @@ export default function WaiterDashboard() {
                       cashierName: billTable.currentOrder?.waiterName || billTable.waiterName || me?.name || "biller",
                       coversCount: billTable.capacity || undefined,
                       createdAt: new Date().toISOString(),
-                      items: (bill.items || []).map((it) => ({
-                        name: it.name,
-                        qty: Number(it.quantity || 1),
-                        unitPriceMinor: Number(it.unitPriceMinor || 0),
-                        priceMinor: Number(it.subtotalMinor || 0),
-                      })),
+                      items: (bill.items || []).map((it: any) => {
+                        const isTaxFree = Number(it.taxRate ?? 5) === 0 || taxNum === 0;
+                        const rawUnit = Number(it.unitPriceMinor || 0);
+                        const rawLine = Number(it.subtotalMinor || 0);
+                        return {
+                          name: it.name,
+                          qty: Number(it.quantity || 1),
+                          unitPriceMinor: isTaxFree ? rawUnit : Math.floor((rawUnit * 100) / 105),
+                          priceMinor: isTaxFree ? rawLine : Math.floor((rawLine * 100) / 105),
+                        };
+                      }),
                       totalSubtotalMinor: subNum,
                       discountMinor: discNum,
                       cgstMinor: Math.floor(taxNum / 2),
@@ -3539,7 +3426,7 @@ export default function WaiterDashboard() {
                       roundOffMinor: roundOffNum,
                       grandTotalMinor: grandNum,
                       paymentMethod: Number(bill.dueMinor || 0) <= 0 ? paymentMethod : "Pending",
-                      baseFontPx: getSavedReceiptFontSize(16),
+                      baseFontPx: 10,
                       target: "WAITER_BILL",
                     });
                     const printedTableNum = billTable.tableNumber;
@@ -3552,194 +3439,11 @@ export default function WaiterDashboard() {
                   🖨️ Print Bill
                 </button>
 
-                {Number(bill.dueMinor) > 0 ? (() => {
-                  const billOwnerId = billTable.currentOrder?.waiterId || billTable.waiterId;
-                  const isOtherBillOwner = isWaiterOnly && Boolean(billOwnerId && me?.userId && billOwnerId !== me.userId);
-                  if (isOtherBillOwner) {
-                    return (
-                      <div className="bg-amber-950/40 border border-amber-800/40 rounded-lg p-2.5 text-center text-[11px] text-amber-300 font-semibold">
-                        Print Only — Assigned to {billTable.currentOrder?.waiterName || billTable.waiterName || "another captain / cashier"}
-                      </div>
-                    );
-                  }
-                  const billDueMinor = Number(bill.dueMinor || 0);
-                  const waiterEnteredList = (["CASH", "UPI", "CARD", "DUE"] as const).map((m) => ({
-                    method: m,
-                    amountMinor: Math.round(Number(partialAmounts[m] || 0) * 100),
-                  }));
-                  const waiterEnteredMinor = waiterEnteredList.reduce((s, p) => s + p.amountMinor, 0);
-                  const waiterRemainingMinor = billDueMinor - waiterEnteredMinor;
-                  const isPartialMatched = waiterEnteredMinor > 0 && Math.abs(waiterRemainingMinor) <= 100;
-                  const partialDueMinor = waiterEnteredList.find((p) => p.method === "DUE")?.amountMinor || 0;
-                  const needsPhoneForDue =
-                    paymentMethod === "DUE" || (paymentMethod === "PART" && partialDueMinor > 0);
-                  const trimmedDuePhone = customerPhoneInput.trim();
-                  const isWaiterDuePhoneValid =
-                    !needsPhoneForDue ||
-                    (trimmedDuePhone.replace(/\D/g, "").length >= 10 && !trimmedDuePhone.startsWith("cust-"));
-                  const canSubmitWaiterPayment =
-                    !submittingPayment &&
-                    !hasPendingFood &&
-                    isWaiterDuePhoneValid &&
-                    (paymentMethod !== "PART" || isPartialMatched);
-
-                  return (
-                  <>
-                    <div className="flex gap-1.5 flex-wrap">
-                      {(["CASH", "CARD", "UPI", "DUE", "PART", "OTHER"] as const).map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => setPaymentMethod(m)}
-                          className={`flex-1 min-w-[50px] py-1.5 rounded-lg text-[10px] font-bold transition-all ${
-                            paymentMethod === m ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-400"
-                          }`}
-                        >
-                          {m === "PART" ? "PART" : m}
-                        </button>
-                      ))}
-                    </div>
-                    {paymentMethod === "UPI" && (
-                      <div className="bg-emerald-950/40 border border-emerald-800/40 rounded-lg p-2 text-center">
-                        <div className="text-[10px] text-emerald-400 font-bold">📱 UPI VPA: hotelkapila@okaxis</div>
-                        <div className="text-[9px] text-slate-400">Ask guest to scan QR or send to VPA</div>
-                      </div>
-                    )}
-                    {paymentMethod === "OTHER" && (
-                      <div className="bg-amber-950/40 border border-amber-800/40 rounded-lg p-2 text-center">
-                        <div className="text-[10px] text-amber-400 font-bold">🏨 Room Service / Folio</div>
-                        <div className="text-[9px] text-slate-400">Settled to hotel guest folio / custom tender</div>
-                      </div>
-                    )}
-                    {paymentMethod === "PART" ? (
-                      <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5 flex flex-col gap-2">
-                        <div className="flex justify-between items-center text-[11px] font-bold text-slate-300 pb-1 border-b border-slate-800/80">
-                          <span>💳 Partial / Split Payment</span>
-                          <span className="text-indigo-400">Due: ₹{(billDueMinor / 100).toFixed(2)}</span>
-                        </div>
-                        {(
-                          [
-                            { key: "CASH", label: "💵 Cash" },
-                            { key: "UPI", label: "📱 UPI" },
-                            { key: "CARD", label: "💳 Card" },
-                            { key: "DUE", label: "📝 Due / Credit" },
-                          ] as const
-                        ).map(({ key, label }) => {
-                          const currentKeyMinor = Math.round(Number(partialAmounts[key] || 0) * 100);
-                          const fillRemainingMinor = Math.max(0, billDueMinor - (waiterEnteredMinor - currentKeyMinor));
-                          return (
-                            <div key={key} className="flex items-center gap-2">
-                              <span className="w-24 text-[11px] font-semibold text-slate-300 shrink-0">{label}</span>
-                              <input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                placeholder="0.00"
-                                value={partialAmounts[key]}
-                                disabled={hasPendingFood}
-                                onChange={(e) =>
-                                  setPartialAmounts((prev) => ({ ...prev, [key]: e.target.value }))
-                                }
-                                className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-bold focus:outline-none focus:border-indigo-500"
-                              />
-                              <button
-                                type="button"
-                                disabled={hasPendingFood}
-                                onClick={() =>
-                                  setPartialAmounts((prev) => ({
-                                    ...prev,
-                                    [key]: (fillRemainingMinor / 100).toFixed(2),
-                                  }))
-                                }
-                                className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-indigo-600 text-[10px] font-bold text-indigo-300 hover:text-white transition shrink-0"
-                              >
-                                Fill Rem
-                              </button>
-                            </div>
-                          );
-                        })}
-                        <div
-                          className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold flex justify-between items-center ${
-                            isPartialMatched
-                              ? "bg-emerald-950/60 border border-emerald-700/50 text-emerald-300"
-                              : "bg-amber-950/50 border border-amber-700/40 text-amber-300"
-                          }`}
-                        >
-                          <span>Entered: ₹{(waiterEnteredMinor / 100).toFixed(2)}</span>
-                          <span>
-                            {isPartialMatched
-                              ? "✓ Exact Match"
-                              : waiterRemainingMinor > 0
-                              ? `Remaining: ₹${(waiterRemainingMinor / 100).toFixed(2)}`
-                              : `Excess: ₹${(Math.abs(waiterRemainingMinor) / 100).toFixed(2)}`}
-                          </span>
-                        </div>
-                      </div>
-                    ) : (
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={paymentAmount}
-                        onChange={(e) => setPaymentAmount(e.target.value)}
-                        disabled={hasPendingFood}
-                        className="bg-slate-950 border border-slate-800 disabled:opacity-50 rounded-xl px-4 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
-                      />
-                    )}
-                    {needsPhoneForDue && (
-                      <div
-                        className={`rounded-xl p-2.5 border flex flex-col gap-1.5 ${
-                          isWaiterDuePhoneValid
-                            ? "bg-emerald-950/40 border-emerald-700/50"
-                            : "bg-amber-950/50 border-amber-600/60"
-                        }`}
-                      >
-                        <div className="text-[11px] font-bold text-slate-200">
-                          📞 Customer Phone Required for Due
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                          <input
-                            type="tel"
-                            placeholder="10-digit Phone Number *"
-                            value={customerPhoneInput}
-                            onChange={(e) => setCustomerPhoneInput(e.target.value)}
-                            className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-semibold focus:outline-none focus:border-amber-400"
-                          />
-                          <input
-                            type="text"
-                            placeholder="Customer Name (optional)"
-                            value={customerNameInput}
-                            onChange={(e) => setCustomerNameInput(e.target.value)}
-                            className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
-                          />
-                        </div>
-                        {!isWaiterDuePhoneValid && (
-                          <div className="text-[10px] text-amber-300 font-semibold">
-                            Enter at least 10 digits so we can call this customer later to collect Due.
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    <button
-                      onClick={() => submitPayment()}
-                      disabled={!canSubmitWaiterPayment}
-                      title={hasPendingFood ? "All items must be served to the table before taking payment" : ""}
-                      className={`w-full rounded-xl py-3 text-xs font-bold transition-all ${
-                        !canSubmitWaiterPayment
-                          ? "bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/80"
-                          : "bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 text-white shadow-lg shadow-emerald-600/20"
-                      }`}
-                    >
-                      {submittingPayment
-                        ? "Processing..."
-                        : hasPendingFood
-                        ? "🚫 Serve Food Before Payment"
-                        : paymentMethod === "PART"
-                        ? "✓ Settle Partial Payment"
-                        : "Take Payment (Full Order)"}
-                    </button>
-                  </>
-                  );
-                })() : (
+                {Number(bill.dueMinor) > 0 ? (
+                  <div className="bg-slate-900/70 border border-slate-700/70 rounded-lg p-2.5 text-center text-[11px] text-slate-300 font-semibold">
+                    Print Only — Payment settlement is handled on the POS Register
+                  </div>
+                ) : (
                   <p className="text-center text-emerald-400 text-xs font-semibold py-2">Fully Paid — table cleared</p>
                 )}
               </div>

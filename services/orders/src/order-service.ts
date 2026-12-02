@@ -200,6 +200,7 @@ export function priceOrder(
   const pricedLines: PricedOrderLine[] = [];
   let subtotalMinor = 0n;
   let taxTotalMinor = 0n;
+  let inclusiveTotalMinor = 0n;
 
   for (const line of lines) {
     const priceInfo = prices.get(line.menuItemId);
@@ -229,10 +230,15 @@ export function priceOrder(
 
     const rate = Number(taxRatePercent ?? 0);
     const taxRateBasisPoints = BigInt(Math.round(rate * 100));
-    // Exclusive tax: GST is added on top of the food base subtotal
-    const lineTaxMinor = taxRateBasisPoints > 0n
-      ? (lineSubtotalMinor * taxRateBasisPoints) / 10000n
+    // Inclusive tax: menu price already includes GST; extract taxable base & 2.5%+2.5% GST
+    const taxableLineMinor = taxRateBasisPoints > 0n
+      ? (lineSubtotalMinor * 10000n) / (10000n + taxRateBasisPoints)
+      : lineSubtotalMinor;
+    const halfTaxBps = taxRateBasisPoints / 2n;
+    const halfTaxMinor = halfTaxBps > 0n
+      ? (taxableLineMinor * halfTaxBps) / 10000n
       : 0n;
+    const lineTaxMinor = halfTaxMinor * 2n;
 
     pricedLines.push({
       menuItemId: line.menuItemId,
@@ -245,15 +251,16 @@ export function priceOrder(
       seatNumber: line.seatNumber,
       notes: line.notes,
     });
-    subtotalMinor += lineSubtotalMinor;
+    subtotalMinor += taxableLineMinor;
     taxTotalMinor += lineTaxMinor;
+    inclusiveTotalMinor += lineSubtotalMinor;
   }
 
-  // Tax-exclusive: Grand Total = Subtotal + Tax (GST added on top of base food price)
+  // Tax-inclusive: Grand Total remains the menu price; GST is extracted inside it
   return {
     subtotalMinor,
     taxTotalMinor,
-    grandTotalMinor: subtotalMinor + taxTotalMinor,
+    grandTotalMinor: inclusiveTotalMinor,
     lines: pricedLines,
   };
 }

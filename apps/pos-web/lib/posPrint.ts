@@ -2,7 +2,7 @@ import { authedFetch } from "./auth";
 
 // TEMP: Display target printer name when physical printers are not connected on this laptop.
 // Set to false (or remove this block) once physical printers are connected in production.
-export const SHOW_TEMP_PRINTER_NAME_BANNER = true;
+export const SHOW_TEMP_PRINTER_NAME_BANNER = false;
 
 function resolveTargetPrinterName(kind: "BILL" | "KOT", payload: any, apiPrinterLabel?: string): string {
   if (apiPrinterLabel) return apiPrinterLabel;
@@ -11,6 +11,9 @@ function resolveTargetPrinterName(kind: "BILL" | "KOT", payload: any, apiPrinter
   }
   if (kind === "BILL" && payload?.target === "PICKUP_BILL") {
     return "RP 3220 star (Pick Up Bill)";
+  }
+  if (kind === "BILL" && payload?.target === "DINEIN_BILL") {
+    return "RP 3220 star (Dine-In Bill)";
   }
   const orderTypeStr = String(payload?.orderType || "").toUpperCase();
   if (kind === "KOT" && (payload?.target === "DINEIN_KOT" || orderTypeStr.includes("DINE"))) {
@@ -101,7 +104,8 @@ export interface ThermalReceiptPayload {
   cashTenderedRupees?: number;
   changeDueRupees?: number;
   baseFontPx?: number;
-  target?: "DEFAULT" | "WAITER_BILL" | "PICKUP_BILL";
+  target?: "DEFAULT" | "WAITER_BILL" | "PICKUP_BILL" | "DINEIN_BILL";
+  showPrintDialog?: boolean;
 }
 
 export interface ThermalKotItem {
@@ -122,6 +126,7 @@ export interface ThermalKotPayload {
   items: ThermalKotItem[];
   baseFontPx?: number;
   target?: "DEFAULT" | "DINEIN_KOT";
+  showPrintDialog?: boolean;
 }
 
 function escapeHtml(value: unknown): string {
@@ -180,11 +185,11 @@ export function formatReceiptDateParts(isoOrDate: string): { dateStr: string; ti
   return { dateStr: `${dd}/${mm}/${yy}`, timeStr: `${hh}:${min}` };
 }
 
-export function getSavedReceiptFontSize(defaultSize = 16): number {
+export function getSavedReceiptFontSize(defaultSize = 10): number {
   if (typeof window === "undefined") return defaultSize;
   try {
     const saved = Number(localStorage.getItem("kapmeta_receipt_font_size"));
-    if (saved >= 12 && saved <= 22) return saved;
+    if (saved >= 10 && saved <= 22) return saved;
   } catch {
     // Ignore storage read errors in restricted contexts
   }
@@ -198,85 +203,98 @@ export function getSavedReceiptFontSize(defaultSize = 16): number {
 export function printHtmlDocument(html: string): void {
   if (typeof document === "undefined") return;
 
+  // Prefer a top-level print window so Chromium's Print Preview compositor
+  // renders thermal slips reliably with all printer settings ("More settings") enabled.
+  try {
+    const popup = window.open("", "kapmeta_print_preview", "width=420,height=720,scrollbars=yes");
+    if (popup) {
+      popup.document.open();
+      popup.document.write(html);
+      popup.document.close();
+      let didPrint = false;
+      const runPopupPrint = () => {
+        if (didPrint) return;
+        didPrint = true;
+        popup.onafterprint = () => {
+          setTimeout(() => {
+            try { popup.close(); } catch {}
+          }, 300);
+        };
+        setTimeout(() => {
+          try {
+            popup.focus();
+            popup.print();
+          } catch {}
+        }, 200);
+      };
+      if (popup.document.readyState === "complete") {
+        runPopupPrint();
+      } else {
+        popup.addEventListener("load", runPopupPrint, { once: true });
+        setTimeout(runPopupPrint, 300);
+      }
+      return;
+    }
+  } catch {
+    // Fall back to iframe if popup is blocked
+  }
+
   const existing = document.querySelectorAll("iframe.kapmeta-print-frame");
   existing.forEach((node) => node.remove());
+
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const blobUrl = URL.createObjectURL(blob);
 
   const iframe = document.createElement("iframe");
   iframe.className = "kapmeta-print-frame";
   iframe.setAttribute("aria-hidden", "true");
-  // Keep non-zero dimensions off-screen so Chromium lays out and paints all text
-  // instead of skipping rendering on a 0x0 or display:none frame.
   iframe.style.position = "fixed";
-  iframe.style.left = "-10000px";
-  iframe.style.top = "0";
-  iframe.style.width = "320px";
-  iframe.style.height = "800px";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "1px";
+  iframe.style.height = "1px";
   iframe.style.border = "0";
-  iframe.style.opacity = "0";
   iframe.style.pointerEvents = "none";
-
-  document.body.appendChild(iframe);
-
-  const win = iframe.contentWindow;
-  const doc = win?.document;
-
-  if (!win || !doc) {
-    iframe.remove();
-    const popup = window.open("", "_blank", "width=400,height=650");
-    if (!popup) {
-      alert("Unable to open print frame. Please check browser permissions.");
-      return;
-    }
-    popup.document.open();
-    popup.document.write(html);
-    popup.document.close();
-    setTimeout(() => {
-      popup.focus();
-      popup.print();
-    }, 200);
-    return;
-  }
 
   let printed = false;
   const cleanup = () => {
     setTimeout(() => {
       if (iframe.parentNode) iframe.remove();
-    }, 1000);
+      try {
+        URL.revokeObjectURL(blobUrl);
+      } catch {}
+    }, 1500);
   };
 
-  const triggerPrint = () => {
+  iframe.onload = () => {
     if (printed) return;
     printed = true;
+    const win = iframe.contentWindow;
+    if (!win) {
+      cleanup();
+      return;
+    }
     win.onafterprint = cleanup;
-    // Wait two animation frames + small delay so fonts & layout finish painting
-    win.requestAnimationFrame(() => {
-      win.requestAnimationFrame(() => {
-        setTimeout(() => {
-          win.focus();
-          win.print();
-          setTimeout(cleanup, 120000);
-        }, 120);
-      });
-    });
+    setTimeout(() => {
+      try {
+        win.focus();
+        win.print();
+      } catch {
+        cleanup();
+      }
+      setTimeout(cleanup, 120000);
+    }, 150);
   };
 
-  doc.open();
-  doc.write(html);
-  doc.close();
-
-  if (doc.readyState === "complete") {
-    triggerPrint();
-  } else {
-    iframe.addEventListener("load", triggerPrint, { once: true });
-    setTimeout(triggerPrint, 250);
-  }
+  iframe.src = blobUrl;
+  document.body.appendChild(iframe);
 }
 
 export function buildThermalReceiptHtml(bill: ThermalReceiptPayload, printerLabel?: string): string {
-  const baseFontPx = Math.max(12, Math.min(22, Number(bill.baseFontPx || 16)));
+  const baseFontPx = Math.max(10, Math.min(22, Number(bill.baseFontPx || 10)));
   const headerPx = baseFontPx + 2;
-  const totalPx = baseFontPx + 4;
-  const subPx = Math.max(11, baseFontPx - 2);
+  const totalPx = baseFontPx + 3;
+  const subPx = Math.max(9, baseFontPx - 1);
 
   const { dateStr, timeStr } = formatReceiptDateParts(bill.createdAt);
   const channelStr = (bill.orderChannel || "").trim();
@@ -300,8 +318,8 @@ export function buildThermalReceiptHtml(bill: ThermalReceiptPayload, printerLabe
         it.unitPriceMinor !== undefined ? Number(it.unitPriceMinor) : Math.round(lineTotal / qty);
       return `
       <tr>
-        <td style="padding: 4px 4px 4px 0; font-size: ${baseFontPx}px; font-weight: 600; vertical-align: top;">${escapeHtml(it.name)}</td>
-        <td style="padding: 4px 4px; font-size: ${baseFontPx}px; font-weight: 600; text-align: center; vertical-align: top;">${qty}</td>
+        <td style="padding: 4px 6px 4px 0; font-size: ${baseFontPx}px; font-weight: 600; vertical-align: top; word-break: break-word;">${escapeHtml(it.name)}</td>
+        <td style="padding: 4px 2px; font-size: ${baseFontPx}px; font-weight: 600; text-align: center; white-space: nowrap; vertical-align: top;">${qty}</td>
         <td style="padding: 4px 4px; font-size: ${baseFontPx}px; font-weight: 600; text-align: right; white-space: nowrap; vertical-align: top;">${formatPlainAmount(unitMinor)}</td>
         <td style="padding: 4px 0 4px 4px; font-size: ${baseFontPx}px; font-weight: 600; text-align: right; white-space: nowrap; vertical-align: top;">${formatPlainAmount(lineTotal)}</td>
       </tr>`;
@@ -321,7 +339,7 @@ export function buildThermalReceiptHtml(bill: ThermalReceiptPayload, printerLabe
       padding: 2mm 3mm;
       width: 100%;
       max-width: 72mm;
-      font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+      font-family: Verdana, Geneva, 'Segoe UI', Arial, sans-serif;
       font-variant-numeric: tabular-nums;
       font-size: ${baseFontPx}px;
       line-height: 1.35;
@@ -334,8 +352,12 @@ export function buildThermalReceiptHtml(bill: ThermalReceiptPayload, printerLabe
     .line { border-top: 1px solid #000; margin: 5px 0; }
     .dashed { border-top: 1px dashed #000; margin: 5px 0; }
     .row { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; margin: 2px 0; }
-    table { width: 100%; border-collapse: collapse; }
+    .row > span:last-child { text-align: right; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
     th { border-bottom: 1px solid #000; padding: 3px 2px; font-size: ${subPx}px; font-weight: 700; }
+    .summary-table td { padding: 2px 0; vertical-align: baseline; }
+    .summary-label { text-align: right; padding-right: 8px !important; white-space: nowrap; }
+    .summary-val { text-align: right; white-space: nowrap; }
   </style>
 </head>
 <body>
@@ -372,6 +394,12 @@ export function buildThermalReceiptHtml(bill: ThermalReceiptPayload, printerLabe
 
   <div class="line"></div>
   <table>
+    <colgroup>
+      <col style="width: auto;" />
+      <col style="width: 34px;" />
+      <col style="width: 60px;" />
+      <col style="width: 70px;" />
+    </colgroup>
     <thead>
       <tr>
         <th style="text-align: left;">Item</th>
@@ -384,30 +412,60 @@ export function buildThermalReceiptHtml(bill: ThermalReceiptPayload, printerLabe
   </table>
   <div class="line"></div>
 
-  <div class="row" style="font-size: ${baseFontPx}px; font-weight: 600;">
-    <span>Total Qty: ${totalQty}</span>
-    <span>Sub Total &nbsp; ${formatPlainAmount(bill.totalSubtotalMinor)}</span>
-  </div>
-  ${Number(bill.packagingChargeMinor || 0) > 0 ? `<div class="row" style="font-size: ${subPx}px;"><span>Packaging Charge</span><span>${formatPlainAmount(Number(bill.packagingChargeMinor || 0))}</span></div>` : ""}
-  ${Number(bill.discountMinor || 0) > 0 ? `<div class="row" style="font-size: ${subPx}px; font-weight: 600;"><span>Discount (${escapeHtml(bill.discountReason || "Courtesy")})</span><span>-${formatPlainAmount(Number(bill.discountMinor || 0))}</span></div>` : ""}
-  <div class="row" style="font-size: ${subPx}px;">
-    <span></span>
-    <span>${isDineIn ? "CGST 2.5%" : "SGST 2.5%"} &nbsp;&nbsp;&nbsp; ${formatPlainAmount(isDineIn ? bill.cgstMinor : bill.sgstMinor)}</span>
-  </div>
-  <div class="row" style="font-size: ${subPx}px;">
-    <span></span>
-    <span>${isDineIn ? "SGST 2.5%" : "CGST 2.5%"} &nbsp;&nbsp;&nbsp; ${formatPlainAmount(isDineIn ? bill.sgstMinor : bill.cgstMinor)}</span>
-  </div>
+  <table class="summary-table">
+    <colgroup>
+      <col style="width: auto;" />
+      <col style="width: 112px;" />
+      <col style="width: 78px;" />
+    </colgroup>
+    <tbody>
+      <tr style="font-size: ${baseFontPx}px; font-weight: 600;">
+        <td style="text-align: left; white-space: nowrap;">Total Qty: ${totalQty}</td>
+        <td class="summary-label">Sub Total</td>
+        <td class="summary-val">${formatPlainAmount(bill.totalSubtotalMinor)}</td>
+      </tr>
+      ${Number(bill.packagingChargeMinor || 0) > 0 ? `
+      <tr style="font-size: ${subPx}px;">
+        <td colspan="2" class="summary-label">Packaging Charge</td>
+        <td class="summary-val">${formatPlainAmount(Number(bill.packagingChargeMinor || 0))}</td>
+      </tr>` : ""}
+      ${Number(bill.discountMinor || 0) > 0 ? `
+      <tr style="font-size: ${subPx}px; font-weight: 600;">
+        <td colspan="2" class="summary-label">Discount (${escapeHtml(bill.discountReason || "Courtesy")})</td>
+        <td class="summary-val">-${formatPlainAmount(Number(bill.discountMinor || 0))}</td>
+      </tr>` : ""}
+      <tr style="font-size: ${subPx}px;">
+        <td></td>
+        <td class="summary-label">${isDineIn ? "CGST 2.5%" : "SGST 2.5%"}</td>
+        <td class="summary-val">${formatPlainAmount(isDineIn ? bill.cgstMinor : bill.sgstMinor)}</td>
+      </tr>
+      <tr style="font-size: ${subPx}px;">
+        <td></td>
+        <td class="summary-label">${isDineIn ? "SGST 2.5%" : "CGST 2.5%"}</td>
+        <td class="summary-val">${formatPlainAmount(isDineIn ? bill.sgstMinor : bill.cgstMinor)}</td>
+      </tr>
+    </tbody>
+  </table>
 
   <div class="line"></div>
-  <div class="row" style="font-size: ${subPx}px;">
-    <span></span>
-    <span>Round off &nbsp;&nbsp;&nbsp; ${formatSignedAmount(roundOffMinor)}</span>
-  </div>
-  <div class="row" style="font-size: ${totalPx}px; font-weight: 900; margin-top: 2px;">
-    <span></span>
-    <span>Grand Total &nbsp; ${formatInr(bill.grandTotalMinor)}</span>
-  </div>
+  <table class="summary-table">
+    <colgroup>
+      <col style="width: auto;" />
+      <col style="width: 112px;" />
+      <col style="width: 78px;" />
+    </colgroup>
+    <tbody>
+      <tr style="font-size: ${subPx}px;">
+        <td></td>
+        <td class="summary-label">Round off</td>
+        <td class="summary-val">${formatSignedAmount(roundOffMinor)}</td>
+      </tr>
+      <tr style="font-size: ${totalPx}px; font-weight: 900;">
+        <td colspan="2" class="summary-label">Grand Total</td>
+        <td class="summary-val">${formatInr(bill.grandTotalMinor)}</td>
+      </tr>
+    </tbody>
+  </table>
 
   ${!isDineIn ? `
     <div style="font-size: ${subPx}px; font-weight: 600; margin-top: 3px;">
@@ -466,6 +524,12 @@ async function tryDirectThermalPrint(
 }
 
 export function printThermalReceipt(bill: ThermalReceiptPayload): void {
+  if (bill.showPrintDialog) {
+    const printerLabel = resolveTargetPrinterName("BILL", bill);
+    showTempPrinterNameToast(printerLabel);
+    printHtmlDocument(buildThermalReceiptHtml(bill, printerLabel));
+    return;
+  }
   tryDirectThermalPrint("BILL", bill).then(({ printed, printerLabel }) => {
     if (!printed) {
       showTempPrinterNameToast(printerLabel);
@@ -475,8 +539,8 @@ export function printThermalReceipt(bill: ThermalReceiptPayload): void {
 }
 
 export function buildThermalKotHtml(kot: ThermalKotPayload, printerLabel?: string): string {
-  const baseFontPx = Math.max(12, Math.min(20, Number(kot.baseFontPx || 14)));
-  const subPx = Math.max(11, baseFontPx - 1);
+  const baseFontPx = Math.max(10, Math.min(20, Number(kot.baseFontPx || 10)));
+  const subPx = Math.max(9, baseFontPx - 1);
   const { dateStr, timeStr } = formatReceiptDateParts(kot.createdAt || new Date().toISOString());
   const shortKotNo = String(kot.ticketNumber || "").replace(/^KOT-\d+-/i, "").replace(/^KOT-?/i, "") || String(kot.ticketNumber || "1");
   const modeDisplay = (kot.orderType || "TAKE AWAY").toUpperCase();
@@ -509,7 +573,7 @@ export function buildThermalKotHtml(kot: ThermalKotPayload, printerLabel?: strin
       padding: 2mm 3mm;
       width: 100%;
       max-width: 72mm;
-      font-family: 'Segoe UI', Arial, Helvetica, sans-serif;
+      font-family: Verdana, Geneva, 'Segoe UI', Arial, sans-serif;
       font-variant-numeric: tabular-nums;
       font-size: ${baseFontPx}px;
       line-height: 1.35;
@@ -520,7 +584,7 @@ export function buildThermalKotHtml(kot: ThermalKotPayload, printerLabel?: strin
     }
     .center { text-align: center; }
     .dashed { border-top: 1px dashed #000; margin: 5px 0; }
-    table { width: 100%; border-collapse: collapse; margin-top: 2px; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 2px; }
     th { padding: 3px 0; font-size: ${subPx}px; font-weight: 700; }
   </style>
 </head>
@@ -535,6 +599,10 @@ export function buildThermalKotHtml(kot: ThermalKotPayload, printerLabel?: strin
   <div style="font-size: ${baseFontPx}px; font-weight: 600;">Biller: ${escapeHtml(billerValue)}</div>
   <div class="dashed"></div>
   <table>
+    <colgroup>
+      <col style="width: auto;" />
+      <col style="width: 42px;" />
+    </colgroup>
     <thead>
       <tr>
         <th style="text-align: left;">Item</th>
@@ -548,6 +616,12 @@ export function buildThermalKotHtml(kot: ThermalKotPayload, printerLabel?: strin
 }
 
 export function printThermalKot(kot: ThermalKotPayload): void {
+  if (kot.showPrintDialog) {
+    const printerLabel = resolveTargetPrinterName("KOT", kot);
+    showTempPrinterNameToast(printerLabel);
+    printHtmlDocument(buildThermalKotHtml(kot, printerLabel));
+    return;
+  }
   tryDirectThermalPrint("KOT", kot).then(({ printed, printerLabel }) => {
     if (!printed) {
       showTempPrinterNameToast(printerLabel);

@@ -45,18 +45,22 @@ ordersRouter.post("/orders/print-direct", requireAuth, async (req: AuthedRequest
       String(payload?.orderType || "").toUpperCase().includes("DINE"));
   const isWaiterBill = kind === "BILL" && payload?.target === "WAITER_BILL";
   const isPickupBill = kind === "BILL" && payload?.target === "PICKUP_BILL";
+  const isDineInBill = kind === "BILL" && payload?.target === "DINEIN_BILL";
   const explicitPrinterName = String(req.body?.printerName || "").trim();
   const dineInPrinterName = String(process.env.DINEIN_KOT_PRINTER_NAME || "").trim();
   const waiterBillPrinterName = String(process.env.WAITER_BILL_PRINTER_NAME || "").trim();
   const pickupBillPrinterName = String(
     process.env.PICKUP_BILL_PRINTER_NAME || waiterBillPrinterName || dineInPrinterName || ""
   ).trim();
+  const dineInBillPrinterName = String(dineInPrinterName || waiterBillPrinterName || "").trim();
   const printerName =
     explicitPrinterName ||
     (isWaiterBill
       ? waiterBillPrinterName
       : isPickupBill
       ? pickupBillPrinterName
+      : isDineInBill
+      ? dineInBillPrinterName
       : isDineInKot
       ? dineInPrinterName
       : "");
@@ -68,6 +72,8 @@ ordersRouter.post("/orders/print-direct", requireAuth, async (req: AuthedRequest
       ? "RP 3220 star (Waiter Bill)"
       : isPickupBill
       ? "RP 3220 star (Pick Up Bill)"
+      : isDineInBill
+      ? "RP 3220 star (Dine-In Bill)"
       : isDineInKot
       ? "RP 3220 star (Dine-In KOT)"
       : printerIp
@@ -1142,13 +1148,20 @@ ordersRouter.get("/orders/:id/bill", requireAuth, async (req: AuthedRequest, res
       return res.status(404).json({ error: "Order or bill not found" });
     }
     const orderDetails = await getOrderDetail(outletId, req.params.id, orderRepo).catch(() => null);
-    const items = (orderDetails?.items || []).filter((i: any) => !i.isVoided).map((i: any) => ({
+    const rawDetailItems = (orderDetails?.items || []).filter((i: any) => !i.isVoided);
+    const menuIds = Array.from(new Set(rawDetailItems.map((i: any) => i.menuItemId).filter(Boolean)));
+    const menuTaxRows = menuIds.length > 0
+      ? await prisma.menuItem.findMany({ where: { id: { in: menuIds } }, select: { id: true, taxRate: true } }).catch(() => [])
+      : [];
+    const taxRateMap = new Map(menuTaxRows.map((m) => [m.id, Number(m.taxRate ?? 5)]));
+    const items = rawDetailItems.map((i: any) => ({
       id: i.id,
       menuItemId: i.menuItemId,
       name: i.menuItemName || i.name || "Item",
       quantity: i.quantity,
       unitPriceMinor: i.unitPriceMinor ? i.unitPriceMinor.toString() : "0",
       subtotalMinor: i.subtotalMinor ? i.subtotalMinor.toString() : "0",
+      taxRate: taxRateMap.get(i.menuItemId) ?? 5,
       course: i.course || null,
       seatNumber: i.seatNumber || null,
       notes: i.notes || null,

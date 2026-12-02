@@ -319,6 +319,12 @@ tablesRouter.get("/tables", requireAuth, async (req: AuthedRequest, res) => {
       where: { outletId, isActive: true },
       orderBy: { tableNumber: "asc" },
     });
+    tables.sort((a: any, b: any) =>
+      String(a.tableNumber).localeCompare(String(b.tableNumber), undefined, {
+        numeric: true,
+        sensitivity: "base",
+      })
+    );
 
     const tableIds = tables.map((t: any) => t.id);
 

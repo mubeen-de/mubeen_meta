@@ -538,8 +538,8 @@ router.post(
     try {
       const { email, password, pin, firstName, lastName, phone, isActive, roleId, outletId } = req.body;
 
-      if (!email || !password || !firstName || !lastName) {
-        res.status(400).json({ error: "email, password, firstName, and lastName are required" });
+      if (!email || !password || !firstName) {
+        res.status(400).json({ error: "email, password, and firstName are required" });
         return;
       }
 
@@ -587,7 +587,7 @@ router.post(
             passwordHash,
             pinHash,
             firstName,
-            lastName,
+            lastName: lastName ?? "",
             phone: phone ?? null,
             isActive: isActive !== false,
             createdBy: req.auth!.userId,
@@ -668,8 +668,8 @@ router.patch(
         }
       }
 
-      if (firstName) updateData.firstName = firstName;
-      if (lastName) updateData.lastName = lastName;
+      if (firstName !== undefined && firstName !== "") updateData.firstName = firstName;
+      if (lastName !== undefined) updateData.lastName = lastName;
       if (phone !== undefined) updateData.phone = phone ?? null;
       if (isActive !== undefined) updateData.isActive = isActive;
       updateData.updatedBy = req.auth!.userId;
