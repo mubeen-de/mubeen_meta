@@ -5,7 +5,6 @@ import KapMetaHeader from "../components/KapMetaHeader";
 import PendingOrderDetailView, {
   PendingOrderDetailData,
 } from "../components/PendingOrderDetailView";
-import Nav from "../components/Nav";
 import { authedFetch, fetchMe } from "../lib/auth";
 
 export default function PendingOrderDetailPage() {
@@ -108,9 +107,8 @@ export default function PendingOrderDetailPage() {
         onNewOrder={() => router.push("/")}
       />
 
-      {/* Main Layout with Persistent Sidebar */}
+      {/* Main Layout */}
       <div className="order-detail-main-layout">
-        <Nav variant="sidebar" />
         <div className="order-detail-content-pane">
           {loading ? (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%" }}>

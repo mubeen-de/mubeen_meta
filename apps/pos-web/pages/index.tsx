@@ -20,27 +20,37 @@ export default function POSIndexPage() {
   const [selectedTableId, setSelectedTableId] = useState<string>("");
   const [selectedOrderId, setSelectedOrderId] = useState<string>("");
   const [selectedOrderMode, setSelectedOrderMode] = useState<"DINE_IN" | "DELIVERY" | "PICKUP">("DINE_IN");
+  const [inspectMode, setInspectMode] = useState<boolean>(false);
 
   useEffect(() => {
+    if (!router.isReady) return;
     if (router.query.orderId) {
       setSelectedOrderId(String(router.query.orderId));
+      setInspectMode(String(router.query.inspect || "") === "1");
       setSelectedTable("Direct");
       setSelectedTableId("");
       setViewMode("BILLING");
     } else if (router.query.table) {
       setSelectedOrderId("");
+      setInspectMode(false);
       setSelectedTable(String(router.query.table));
-      if (router.query.tableId) setSelectedTableId(String(router.query.tableId));
+      setSelectedTableId(router.query.tableId ? String(router.query.tableId) : "");
       setViewMode("BILLING");
     } else if (router.query.mode) {
       setSelectedOrderId("");
+      setInspectMode(false);
       const mode = String(router.query.mode).toUpperCase();
       if (mode === "DELIVERY" || mode === "PICKUP" || mode === "DINE_IN") {
         setSelectedOrderMode(mode as any);
       }
       setViewMode("BILLING");
+    } else {
+      setSelectedOrderId("");
+      setInspectMode(false);
+      setSelectedTableId("");
+      setViewMode("FLOOR");
     }
-  }, [router.query]);
+  }, [router.isReady, router.query]);
 
   const handleNewOrder = () => {
     setSelectedOrderId("");
@@ -102,10 +112,13 @@ export default function POSIndexPage() {
           initialTableId={selectedTableId}
           initialOrderId={selectedOrderId}
           initialMode={selectedOrderMode}
+          isInspectMode={inspectMode}
           onBackToTables={() => {
             setSelectedOrderId("");
+            setInspectMode(false);
+            setSelectedTableId("");
             setViewMode("FLOOR");
-            router.push("/", undefined, { shallow: true });
+            router.replace("/", undefined, { shallow: true });
           }}
         />
       )}

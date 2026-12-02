@@ -78,6 +78,7 @@ interface PosBillingViewProps {
   initialTableId?: string;
   initialOrderId?: string;
   initialMode?: "DINE_IN" | "DELIVERY" | "PICKUP";
+  isInspectMode?: boolean;
   onBackToTables?: () => void;
 }
 
@@ -86,6 +87,7 @@ export default function PosBillingView({
   initialTableId = "",
   initialOrderId = "",
   initialMode = "DINE_IN",
+  isInspectMode = false,
   onBackToTables,
 }: PosBillingViewProps) {
   const router = useRouter();
@@ -294,7 +296,7 @@ export default function PosBillingView({
   const printThermalBill = (bill: any, baseFontPx: number) => {
     printThermalReceipt({
       orderNumber: String(bill.orderNumber || "INV-001"),
-      statusHeader: "PAID",
+      statusHeader: bill.statusHeader || "PAID",
       outletName: bill.outletName || outletName,
       outletGstin: bill.outletGstin || outletGstin,
       outletAddress: bill.outletAddress || outletAddress,
@@ -328,6 +330,7 @@ export default function PosBillingView({
       cashTenderedRupees: bill.cashTendered !== undefined ? Number(bill.cashTendered) : undefined,
       changeDueRupees: bill.cashTendered !== undefined ? Number(bill.changeDue || 0) : undefined,
       baseFontPx,
+      target: bill.target || "DEFAULT",
     });
   };
 
@@ -898,7 +901,7 @@ export default function PosBillingView({
       loadActiveTableOrder();
     }
     syncHeldOrders();
-  }, [initialTableId, initialTable, initialOrderId, syncHeldOrders]);
+  }, [initialTableId, initialTable, initialOrderId, isInspectMode, syncHeldOrders]);
 
   // Global POS Keyboard Shortcuts Listener (Pro Mode)
   useEffect(() => {
@@ -1049,7 +1052,19 @@ export default function PosBillingView({
       const ordRes = await authedFetch(`/orders/${orderId}`);
       if (!ordRes.ok) return;
       const ord = await ordRes.json();
-      if (!ord || ord.status === "CANCELLED") return;
+      const ordStatus = String(ord?.status || "").toUpperCase();
+      if (!ord || ordStatus === "CANCELLED" || ordStatus === "FAILED" || (ordStatus === "COMPLETED" && !isInspectMode)) {
+        setActiveOrder(null);
+        setRunningItems([]);
+        setTableKots([]);
+        setCart([]);
+        if (onBackToTables) {
+          onBackToTables();
+        } else if (router.query.orderId) {
+          router.replace("/", undefined, { shallow: true });
+        }
+        return;
+      }
 
       setActiveOrder(ord);
       if (ord.diningTableId) setSelectedTableId(ord.diningTableId);
@@ -1316,7 +1331,7 @@ export default function PosBillingView({
       if (res.ok) {
         alert(`Table ${tableNumber} is now marked VACANT and available for new guests.`);
         if (onBackToTables) onBackToTables();
-        else router.push("/");
+        else router.replace("/");
       }
     } catch (e) {
       console.error("Failed to vacate table", e);
@@ -1474,6 +1489,7 @@ export default function PosBillingView({
     try {
       const dispatchedList = cart.map((c) => `${c.quantity}x ${c.item.name}`);
       let orderNum = "KOT-NEW";
+      let targetOrderId = activeOrder?.id || "";
 
       if (activeOrder?.id) {
         // Append items to existing order
@@ -1540,6 +1556,7 @@ export default function PosBillingView({
 
         const resData = await res.json();
         orderNum = resData.orderNumber || "ADV-NEW";
+        targetOrderId = resData.id || "";
       }
 
       if (advanceOrderDetails) {
@@ -1582,7 +1599,11 @@ export default function PosBillingView({
 
       setCart([]);
       setChannelOrderRef("");
-      await loadActiveTableOrder();
+      if (targetOrderId) {
+        await loadOrderById(targetOrderId);
+      } else {
+        await refreshCurrentOrder();
+      }
       await loadMenu();
     } catch (err: any) {
       alert(err.message || "Failed to create KOT");
@@ -1599,7 +1620,12 @@ export default function PosBillingView({
       alert("Please select items or open a running table to print bill.");
       return;
     }
-    if (isPaymentBlocked) {
+    const isBillOnlyMode =
+      (orderMode === "DINE_IN" || orderMode === "PICKUP") &&
+      !options?.autoPrintAndClose &&
+      !Array.isArray(overridePayments);
+
+    if (!isBillOnlyMode && isPaymentBlocked) {
       alert("⚠️ Cannot take bill amount: Order has active items in kitchen (KOT).\n\nCustomer cannot pay until all food items have been served to the table.");
       return;
     }
@@ -1612,17 +1638,39 @@ export default function PosBillingView({
       .filter((p) => p.amountMinor > 0);
     const activePayments = explicitPayments || (paymentMethod === "PART" ? computedPartial : undefined);
 
-    if (paymentMethod === "PART" && (!activePayments || activePayments.length === 0)) {
+    if (!isBillOnlyMode && paymentMethod === "PART" && (!activePayments || activePayments.length === 0)) {
       setShowPartialPayModal(true);
       return;
     }
-    if (activePayments && activePayments.length > 0) {
+    if (!isBillOnlyMode && activePayments && activePayments.length > 0) {
       const paidSum = activePayments.reduce((s, p) => s + p.amountMinor, 0);
       if (Math.abs(paidSum - grandTotalMinor) > 100) {
         alert(`Partial payment total (₹${(paidSum / 100).toFixed(2)}) must match Bill Total (₹${(grandTotalMinor / 100).toFixed(2)}).`);
         setShowPartialPayModal(true);
         return;
       }
+    }
+    const effectiveCustomerPhone = (customerMobile || selectedCustomer?.phone || "").trim();
+    const effectiveCustomerName = (customerName || selectedCustomer?.name || "").trim();
+    const hasDueInSettlement =
+      !isBillOnlyMode &&
+      (activePayments && activePayments.length > 0
+        ? activePayments.some((p) => p.method === "DUE" && p.amountMinor > 0)
+        : paymentMethod === "DUE");
+    if (
+      hasDueInSettlement &&
+      (effectiveCustomerPhone.replace(/\D/g, "").length < 10 || effectiveCustomerPhone.startsWith("cust-"))
+    ) {
+      if (!activePayments || activePayments.length === 0) {
+        setPartialAmounts({
+          CASH: "",
+          UPI: "",
+          CARD: "",
+          DUE: (grandTotalMinor / 100).toFixed(2),
+        });
+      }
+      setShowPartialPayModal(true);
+      return;
     }
 
     setProcessingOrder(true);
@@ -1656,6 +1704,7 @@ export default function PosBillingView({
         orderMode === "DINE_IN" ? "Dine In" : orderMode === "DELIVERY" ? "Delivery" : "Pick Up";
 
       let orderNumber = activeOrder?.orderNumber || "INV-001";
+      let billOnlyOrderId = activeOrder?.id || "";
 
       if (activeOrder?.id) {
         // If there are staged cart items, append them first
@@ -1678,21 +1727,64 @@ export default function PosBillingView({
           }
         }
 
-        // Settle active order
-        const settleRes = await authedFetch(`/orders/${activeOrder.id}/settle`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            paymentMethod: activePayments && activePayments.length > 1 ? "SPLIT" : paymentMethod,
-            amountPaidMinor: grandTotalMinor,
-            payments: activePayments,
-          }),
-        });
+        // Only settle the order if NOT in bill-only mode (Dine-In / Pick Up Print & E-Bill)
+        if (!isBillOnlyMode) {
+          const settleRes = await authedFetch(`/orders/${activeOrder.id}/settle`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              paymentMethod: activePayments && activePayments.length > 1 ? "SPLIT" : paymentMethod,
+              amountPaidMinor: grandTotalMinor,
+              payments: activePayments,
+              customerId: selectedCustomer?.id || undefined,
+              customerName: effectiveCustomerName || undefined,
+              customerPhone: effectiveCustomerPhone || undefined,
+            }),
+          });
 
-        if (!settleRes.ok) {
-          const errJson = await settleRes.json().catch(() => ({}));
-          throw new Error(errJson.error || "Failed to settle order");
+          if (!settleRes.ok) {
+            const errJson = await settleRes.json().catch(() => ({}));
+            throw new Error(errJson.error || "Failed to settle order");
+          }
         }
+      } else if (isBillOnlyMode) {
+        // Dine-In / Pick Up Print & E-Bill without existing active order: save as KOT order (do NOT settle or clear items)
+        const resolvedOrderMode =
+          orderMode === "PICKUP" || !tableNumber || tableNumber === "Direct" || tableNumber === "Select Table" || !selectedTableId
+            ? "PICKUP"
+            : "DINE_IN";
+        const payload = {
+          action: "KOT",
+          orderType: resolvedOrderMode,
+          channel: orderMode === "DINE_IN" ? "DINE_IN" : priceChannel,
+          externalOrderId: channelOrderRef.trim() || undefined,
+          tableNumber,
+          diningTableId: orderMode === "DINE_IN" ? selectedTableId || undefined : undefined,
+          covers: coversCount,
+          waiterName,
+          notes: orderComment || undefined,
+          customerId: selectedCustomer?.id || undefined,
+          customerName: customerName || selectedCustomer?.name || undefined,
+          customerPhone: customerMobile || selectedCustomer?.phone || undefined,
+          lines: cart.map((c) => ({
+            menuItemId: c.item.id,
+            quantity: c.quantity,
+            unitPriceMinor: c.item.priceMinor,
+            notes: c.notes || undefined,
+          })),
+          status: "KOT_CREATED",
+        };
+        const res = await authedFetch("/orders", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson.error || "Failed to create bill order");
+        }
+        const resData = await res.json();
+        orderNumber = resData.orderNumber || "INV-001";
+        billOnlyOrderId = resData.id || "";
       } else {
         // Create and settle new order
         const resolvedOrderMode =
@@ -1746,10 +1838,15 @@ export default function PosBillingView({
         orderNumber = resData.orderNumber || "INV-001";
       }
 
-      posAudio.playPaymentSettled();
+      if (!isBillOnlyMode) {
+        posAudio.playPaymentSettled();
+      }
 
       const billPayload = {
         orderNumber,
+        statusHeader: isBillOnlyMode ? "BILL" : "PAID",
+        isProvisionalBill: isBillOnlyMode,
+        target: (isBillOnlyMode && orderMode === "PICKUP" ? "PICKUP_BILL" : "DEFAULT") as "DEFAULT" | "PICKUP_BILL",
         tableNumber,
         outletName,
         outletGstin,
@@ -1783,6 +1880,23 @@ export default function PosBillingView({
         items: allDisplayItems,
         createdAt: new Date().toISOString(),
       };
+
+      if (isBillOnlyMode) {
+        // Dine-In & Pick Up Print & E-Bill: ONLY print/show the bill; keep all items open until ✓ Settle is pressed
+        setCart([]);
+        if (orderMode === "PICKUP") {
+          printThermalBill(billPayload, receiptFontSize);
+        } else {
+          setReceiptModal(billPayload);
+        }
+        if (billOnlyOrderId) {
+          await loadOrderById(billOnlyOrderId);
+        } else {
+          await refreshCurrentOrder();
+        }
+        await loadMenu();
+        return;
+      }
 
       if (options?.autoPrintAndClose) {
         printThermalBill(billPayload, receiptFontSize);
@@ -3087,18 +3201,22 @@ export default function PosBillingView({
 
               <button
                 type="button"
-                className={`btn-print-ebill ${isPaymentBlocked ? "btn-payment-blocked" : ""}`}
+                className={`btn-print-ebill ${orderMode !== "DINE_IN" && orderMode !== "PICKUP" && isPaymentBlocked ? "btn-payment-blocked" : ""}`}
                 onClick={() => handlePrintAndEBill()}
-                disabled={processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked}
+                disabled={processingOrder || (cart.length === 0 && runningItems.length === 0) || (orderMode !== "DINE_IN" && orderMode !== "PICKUP" && isPaymentBlocked)}
                 title={
-                  isPaymentBlocked
+                  orderMode === "PICKUP"
+                    ? "Print Pick Up Bill on RP 3220 star (keeps items open until Settle is pressed)"
+                    : orderMode === "DINE_IN"
+                    ? "Print Guest Bill (keeps table & items open until Settle is pressed)"
+                    : isPaymentBlocked
                     ? "⚠️ Cannot take bill amount: Order has items currently in kitchen (KOT). Food must be served to table first."
                     : "Print & Settle E-Bill"
                 }
               >
                 {processingOrder
                   ? "Printing..."
-                  : isPaymentBlocked
+                  : orderMode !== "DINE_IN" && orderMode !== "PICKUP" && isPaymentBlocked
                   ? "🔒 In KOT (Pay Blocked)"
                   : "Print & E-Bill"}
               </button>
@@ -3106,22 +3224,22 @@ export default function PosBillingView({
               <button
                 type="button"
                 onClick={() => handlePrintAndEBill(undefined, { autoPrintAndClose: true })}
-                disabled={processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked}
-                title="Settle payment, print bill, and close order"
+                disabled={processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked || String(activeOrder?.status || "").toUpperCase() === "COMPLETED"}
+                title={String(activeOrder?.status || "").toUpperCase() === "COMPLETED" ? "Order is already settled" : "Settle payment, print bill, and close order"}
                 style={{
-                  background: isPaymentBlocked ? "#94a3b8" : "#16a34a",
+                  background: isPaymentBlocked || String(activeOrder?.status || "").toUpperCase() === "COMPLETED" ? "#94a3b8" : "#16a34a",
                   color: "#ffffff",
                   border: "none",
                   borderRadius: "6px",
                   padding: "10px 8px",
                   fontWeight: 800,
                   fontSize: "0.8rem",
-                  cursor: (processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked) ? "not-allowed" : "pointer",
-                  opacity: (processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked) ? 0.5 : 1,
+                  cursor: (processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked || String(activeOrder?.status || "").toUpperCase() === "COMPLETED") ? "not-allowed" : "pointer",
+                  opacity: (processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked || String(activeOrder?.status || "").toUpperCase() === "COMPLETED") ? 0.5 : 1,
                   whiteSpace: "nowrap",
                 }}
               >
-                ✓ Settle
+                {String(activeOrder?.status || "").toUpperCase() === "COMPLETED" ? "✓ Settled" : "✓ Settle"}
               </button>
 
               <button
@@ -3270,7 +3388,9 @@ export default function PosBillingView({
               return (
                 <div className="receipt-paper" style={{ fontSize: `${receiptFontSize}px` }}>
                   <div className="receipt-header">
-                    <div style={{ fontSize: `${subFont}px`, fontWeight: 800, letterSpacing: "0.5px" }}>PAID</div>
+                    <div style={{ fontSize: `${subFont}px`, fontWeight: 800, letterSpacing: "0.5px" }}>
+                      {receiptModal.statusHeader || "PAID"}
+                    </div>
                     <h3 style={{ margin: "2px 0 0", fontWeight: 900, fontSize: `${receiptFontSize + 2}px` }}>
                       {(receiptModal.outletName || outletName || "KAPMETA POS").toUpperCase()}
                     </h3>
@@ -3390,7 +3510,7 @@ export default function PosBillingView({
                     <span>Grand Total &nbsp; ₹{(receiptModal.grandTotalMinor / 100).toFixed(2)}</span>
                   </div>
 
-                  {!isDineIn && (
+                  {!isDineIn && !receiptModal.isProvisionalBill && (
                     <div style={{ fontSize: `${subFont}px`, fontWeight: 600, marginTop: "4px" }}>
                       Paid via {receiptModal.paymentMethod}{channelBadge}
                     </div>
@@ -3433,31 +3553,36 @@ export default function PosBillingView({
                 type="button"
                 className="btn-print-duplicate"
                 onClick={() => {
+                  const wasProvisional = Boolean(receiptModal.isProvisionalBill);
                   printThermalBill(receiptModal, receiptFontSize);
                   setReceiptModal(null);
+                  if (!wasProvisional && onBackToTables) onBackToTables();
                 }}
               >
                 🖨️ Print Receipt
               </button>
-              <button
-                type="button"
-                style={{ background: "#4f46e5", color: "#fff", border: "none", padding: "8px 14px", borderRadius: "6px", fontWeight: 700, cursor: "pointer", fontSize: "0.8125rem" }}
-                onClick={async () => {
-                  await handleVacateTable();
-                  setReceiptModal(null);
-                }}
-              >
-                🧹 Clear & Mark Vacant
-              </button>
+              {!receiptModal.isProvisionalBill && (
+                <button
+                  type="button"
+                  style={{ background: "#4f46e5", color: "#fff", border: "none", padding: "8px 14px", borderRadius: "6px", fontWeight: 700, cursor: "pointer", fontSize: "0.8125rem" }}
+                  onClick={async () => {
+                    await handleVacateTable();
+                    setReceiptModal(null);
+                  }}
+                >
+                  🧹 Clear &amp; Mark Vacant
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-close-receipt"
                 onClick={() => {
+                  const wasProvisional = Boolean(receiptModal.isProvisionalBill);
                   setReceiptModal(null);
-                  if (onBackToTables) onBackToTables();
+                  if (!wasProvisional && onBackToTables) onBackToTables();
                 }}
               >
-                Done / Back to Floor
+                {receiptModal.isProvisionalBill ? "Close (Keep Table Open)" : "Done / Back to Floor"}
               </button>
             </div>
           </div>
@@ -3525,6 +3650,13 @@ export default function PosBillingView({
         const enteredMinor = enteredList.reduce((s, p) => s + p.amountMinor, 0);
         const remainingMinor = grandTotalMinor - enteredMinor;
         const isMatched = enteredMinor > 0 && Math.abs(remainingMinor) <= 100;
+        const dueAmountMinor = enteredList.find((p) => p.method === "DUE")?.amountMinor || 0;
+        const hasDue = dueAmountMinor > 0;
+        const currentDuePhone = customerMobile.trim();
+        const isDuePhoneValid =
+          !hasDue ||
+          (currentDuePhone.replace(/\D/g, "").length >= 10 && !currentDuePhone.startsWith("cust-"));
+        const canSettlePartial = isMatched && isDuePhoneValid;
 
         return (
           <div className="modal-backdrop" onClick={() => !processingOrder && setShowPartialPayModal(false)}>
@@ -3649,6 +3781,57 @@ export default function PosBillingView({
                 </span>
               </div>
 
+              {hasDue && (
+                <div
+                  style={{
+                    marginTop: "12px",
+                    padding: "10px 12px",
+                    borderRadius: "8px",
+                    border: `1px solid ${isDuePhoneValid ? "#86efac" : "#fbbf24"}`,
+                    background: isDuePhoneValid ? "#f0fdf4" : "#fffbeb",
+                  }}
+                >
+                  <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#0f172a", marginBottom: "6px" }}>
+                    📞 Customer Phone Required for Due (₹{(dueAmountMinor / 100).toFixed(2)})
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <input
+                      type="tel"
+                      value={customerMobile}
+                      onChange={(e) => setCustomerMobile(e.target.value)}
+                      placeholder="10-digit Phone Number *"
+                      autoFocus
+                      style={{
+                        width: "100%",
+                        padding: "7px 9px",
+                        borderRadius: "6px",
+                        border: `1px solid ${isDuePhoneValid ? "#cbd5e1" : "#f59e0b"}`,
+                        fontSize: "0.82rem",
+                        fontWeight: 600,
+                      }}
+                    />
+                    <input
+                      type="text"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      placeholder="Customer Name (optional)"
+                      style={{
+                        width: "100%",
+                        padding: "7px 9px",
+                        borderRadius: "6px",
+                        border: "1px solid #cbd5e1",
+                        fontSize: "0.82rem",
+                      }}
+                    />
+                  </div>
+                  {!isDuePhoneValid && (
+                    <div style={{ fontSize: "0.72rem", color: "#b45309", marginTop: "5px", fontWeight: 600 }}>
+                      Enter at least 10 digits so you can call this customer later to collect Due.
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div style={{ display: "flex", gap: "8px", marginTop: "14px" }}>
                 <button
                   type="button"
@@ -3669,7 +3852,7 @@ export default function PosBillingView({
                 </button>
                 <button
                   type="button"
-                  disabled={processingOrder || !isMatched}
+                  disabled={processingOrder || !canSettlePartial}
                   onClick={() => {
                     const validPayments = enteredList.filter((p) => p.amountMinor > 0);
                     setPaymentMethod("PART");
@@ -3681,10 +3864,10 @@ export default function PosBillingView({
                     padding: "10px",
                     borderRadius: "8px",
                     border: "none",
-                    background: isMatched ? "#16a34a" : "#94a3b8",
+                    background: canSettlePartial ? "#16a34a" : "#94a3b8",
                     color: "#ffffff",
                     fontWeight: 800,
-                    cursor: isMatched ? "pointer" : "not-allowed",
+                    cursor: canSettlePartial ? "pointer" : "not-allowed",
                   }}
                 >
                   {processingOrder ? "Settling..." : "✓ Settle, Print & Close"}

@@ -1,5 +1,59 @@
 import { authedFetch } from "./auth";
 
+// TEMP: Display target printer name when physical printers are not connected on this laptop.
+// Set to false (or remove this block) once physical printers are connected in production.
+export const SHOW_TEMP_PRINTER_NAME_BANNER = true;
+
+function resolveTargetPrinterName(kind: "BILL" | "KOT", payload: any, apiPrinterLabel?: string): string {
+  if (apiPrinterLabel) return apiPrinterLabel;
+  if (kind === "BILL" && payload?.target === "WAITER_BILL") {
+    return "RP 3220 star (Waiter Bill)";
+  }
+  if (kind === "BILL" && payload?.target === "PICKUP_BILL") {
+    return "RP 3220 star (Pick Up Bill)";
+  }
+  const orderTypeStr = String(payload?.orderType || "").toUpperCase();
+  if (kind === "KOT" && (payload?.target === "DINEIN_KOT" || orderTypeStr.includes("DINE"))) {
+    return "RP 3220 star (Dine-In KOT)";
+  }
+  try {
+    const customIp = localStorage.getItem("kapmeta_thermal_printer_ip");
+    if (customIp) return `JP KOT & BILL (${customIp})`;
+  } catch {}
+  return "JP KOT & BILL (192.168.29.74)";
+}
+
+function showTempPrinterNameToast(printerName: string): void {
+  if (!SHOW_TEMP_PRINTER_NAME_BANNER || typeof document === "undefined") return;
+  const existing = document.getElementById("kapmeta-temp-printer-toast");
+  if (existing) existing.remove();
+
+  const el = document.createElement("div");
+  el.id = "kapmeta-temp-printer-toast";
+  el.style.position = "fixed";
+  el.style.top = "16px";
+  el.style.right = "16px";
+  el.style.zIndex = "999999";
+  el.style.background = "#0f172a";
+  el.style.color = "#f8fafc";
+  el.style.border = "2px solid #38bdf8";
+  el.style.borderRadius = "10px";
+  el.style.padding = "10px 16px";
+  el.style.fontFamily = "system-ui, -apple-system, sans-serif";
+  el.style.fontSize = "13px";
+  el.style.fontWeight = "700";
+  el.style.boxShadow = "0 10px 25px rgba(0, 0, 0, 0.35)";
+  el.style.display = "flex";
+  el.style.alignItems = "center";
+  el.style.gap = "8px";
+  el.textContent = `🖨️ Printer Selected: ${printerName}`;
+
+  document.body.appendChild(el);
+  setTimeout(() => {
+    if (el.parentNode) el.remove();
+  }, 4500);
+}
+
 /**
  * Shared thermal receipt & KOT slip printing utilities for KapMeta POS.
  * Attempts direct silent LAN thermal printing first, and falls back to a
@@ -47,7 +101,7 @@ export interface ThermalReceiptPayload {
   cashTenderedRupees?: number;
   changeDueRupees?: number;
   baseFontPx?: number;
-  target?: "DEFAULT" | "WAITER_BILL";
+  target?: "DEFAULT" | "WAITER_BILL" | "PICKUP_BILL";
 }
 
 export interface ThermalKotItem {
@@ -218,7 +272,7 @@ export function printHtmlDocument(html: string): void {
   }
 }
 
-export function buildThermalReceiptHtml(bill: ThermalReceiptPayload): string {
+export function buildThermalReceiptHtml(bill: ThermalReceiptPayload, printerLabel?: string): string {
   const baseFontPx = Math.max(12, Math.min(22, Number(bill.baseFontPx || 16)));
   const headerPx = baseFontPx + 2;
   const totalPx = baseFontPx + 4;
@@ -285,6 +339,7 @@ export function buildThermalReceiptHtml(bill: ThermalReceiptPayload): string {
   </style>
 </head>
 <body>
+  ${SHOW_TEMP_PRINTER_NAME_BANNER && printerLabel ? `<div class="center" style="font-size: ${Math.max(10, subPx - 1)}px; font-weight: 800; border: 1px dashed #000; padding: 2px 4px; margin-bottom: 4px;">🖨️ PRINTER: ${escapeHtml(printerLabel)}</div>` : ""}
   <div class="center">
     <div style="font-size: ${subPx}px; font-weight: 800; letter-spacing: 0.5px;">${escapeHtml(bill.statusHeader || "PAID")}</div>
     ${bill.subtitle ? `<div style="font-size: ${subPx}px; font-weight: 600;">${escapeHtml(bill.subtitle)}</div>` : ""}
@@ -378,7 +433,11 @@ export function buildThermalReceiptHtml(bill: ThermalReceiptPayload): string {
 </html>`;
 }
 
-async function tryDirectThermalPrint(kind: "BILL" | "KOT", payload: unknown): Promise<boolean> {
+async function tryDirectThermalPrint(
+  kind: "BILL" | "KOT",
+  payload: unknown
+): Promise<{ printed: boolean; printerLabel: string }> {
+  let apiPrinterLabel: string | undefined;
   try {
     let printerIp: string | undefined;
     try {
@@ -391,23 +450,31 @@ async function tryDirectThermalPrint(kind: "BILL" | "KOT", payload: unknown): Pr
     });
     if (res.ok) {
       const data = await res.json();
-      return Boolean(data?.printed);
+      apiPrinterLabel = typeof data?.targetPrinterLabel === "string" ? data.targetPrinterLabel : undefined;
+      return {
+        printed: Boolean(data?.printed),
+        printerLabel: resolveTargetPrinterName(kind, payload, apiPrinterLabel),
+      };
     }
   } catch {
     // Fallback to browser iframe print
   }
-  return false;
+  return {
+    printed: false,
+    printerLabel: resolveTargetPrinterName(kind, payload, apiPrinterLabel),
+  };
 }
 
 export function printThermalReceipt(bill: ThermalReceiptPayload): void {
-  tryDirectThermalPrint("BILL", bill).then((printed) => {
+  tryDirectThermalPrint("BILL", bill).then(({ printed, printerLabel }) => {
     if (!printed) {
-      printHtmlDocument(buildThermalReceiptHtml(bill));
+      showTempPrinterNameToast(printerLabel);
+      printHtmlDocument(buildThermalReceiptHtml(bill, printerLabel));
     }
   });
 }
 
-export function buildThermalKotHtml(kot: ThermalKotPayload): string {
+export function buildThermalKotHtml(kot: ThermalKotPayload, printerLabel?: string): string {
   const baseFontPx = Math.max(12, Math.min(20, Number(kot.baseFontPx || 14)));
   const subPx = Math.max(11, baseFontPx - 1);
   const { dateStr, timeStr } = formatReceiptDateParts(kot.createdAt || new Date().toISOString());
@@ -458,6 +525,7 @@ export function buildThermalKotHtml(kot: ThermalKotPayload): string {
   </style>
 </head>
 <body>
+  ${SHOW_TEMP_PRINTER_NAME_BANNER && printerLabel ? `<div class="center" style="font-size: ${Math.max(10, subPx - 1)}px; font-weight: 800; border: 1px dashed #000; padding: 2px 4px; margin-bottom: 4px;">🖨️ PRINTER: ${escapeHtml(printerLabel)}</div>` : ""}
   <div class="center">
     <div style="font-size: ${baseFontPx}px; font-weight: 600;">${escapeHtml(dateStr)} ${escapeHtml(timeStr)}</div>
     <div style="font-size: ${baseFontPx + 2}px; font-weight: 700; margin-top: 2px;">KOT - ${escapeHtml(shortKotNo)}</div>
@@ -480,9 +548,10 @@ export function buildThermalKotHtml(kot: ThermalKotPayload): string {
 }
 
 export function printThermalKot(kot: ThermalKotPayload): void {
-  tryDirectThermalPrint("KOT", kot).then((printed) => {
+  tryDirectThermalPrint("KOT", kot).then(({ printed, printerLabel }) => {
     if (!printed) {
-      printHtmlDocument(buildThermalKotHtml(kot));
+      showTempPrinterNameToast(printerLabel);
+      printHtmlDocument(buildThermalKotHtml(kot, printerLabel));
     }
   });
 }

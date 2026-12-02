@@ -124,7 +124,6 @@ export default function KapMetaKotView({
   const [showFilterDropdown, setShowFilterDropdown] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [showLanUrlsModal, setShowLanUrlsModal] = useState(false);
 
   useEffect(() => {
     if (!incomingAlert) return;
@@ -133,23 +132,37 @@ export default function KapMetaKotView({
     const t = setTimeout(() => setToastMessage(null), 4000);
     return () => clearTimeout(t);
   }, [incomingAlert]);
-  const [lanUrlsData, setLanUrlsData] = useState<{ primaryIp: string | null; ips: string[]; interfaces?: Array<{ name: string; address: string; isWlan: boolean }> } | null>(null);
-  const [copiedTvUrl, setCopiedTvUrl] = useState<string | null>(null);
 
-  // Determine active department from query param
+  // Change Category / TV Failover Modal state
+  const [showCategoryTvModal, setShowCategoryTvModal] = useState(false);
+  const [kotStations, setKotStations] = useState<Array<{ id: string; name: string }>>([]);
+  const [kotCategories, setKotCategories] = useState<Array<{ id: string; name: string; stationId?: string | null; station_id?: string | null }>>([]);
+  const [loadingCategoryTv, setLoadingCategoryTv] = useState(false);
+  const [savingCategoryTv, setSavingCategoryTv] = useState(false);
+  const [failoverFromStation, setFailoverFromStation] = useState<string>("");
+  const [failoverToStation, setFailoverToStation] = useState<string>("");
+  const [selectedScreenKeys, setSelectedScreenKeys] = useState<string[]>([]);
+
+  const normalizeStationToken = (rawToken: string): string => {
+    const t = rawToken.trim().toLowerCase();
+    if (!t || t === "all") return "all";
+    if (t.includes("chin")) return "chinese";
+    if (t.includes("cafe") || t.includes("contin")) return "cafe";
+    if (t.includes("ind") || t.includes("tand")) return "indian";
+    if (t.includes("south") || t.includes("pant")) return "south";
+    return t;
+  };
+
+  // Determine active department(s) from query param (supports comma-separated e.g. station=south,indian)
   const rawStation = (router.query.station || router.query.stationId || "").toString().toLowerCase();
-  const activeStationKey = useMemo(() => {
-    if (!rawStation || rawStation === "all") return "all";
-    if (rawStation.includes("chin")) return "chinese";
-    if (rawStation.includes("cafe") || rawStation.includes("contin")) return "cafe";
-    if (rawStation.includes("ind") || rawStation.includes("tand")) return "indian";
-    if (rawStation.includes("south") || rawStation.includes("pant")) return "south";
-    return rawStation;
+  const activeStationKeys = useMemo(() => {
+    if (!rawStation || rawStation === "all") return ["all"];
+    const parts = rawStation
+      .split(",")
+      .map(normalizeStationToken)
+      .filter((k) => Boolean(k) && k !== "all");
+    return parts.length > 0 ? Array.from(new Set(parts)) : ["all"];
   }, [rawStation]);
-
-  const activeDepartment = useMemo(() => {
-    return KITCHEN_DEPARTMENTS.find((d) => d.id === activeStationKey) || null;
-  }, [activeStationKey]);
 
   const handleSelectDepartment = (deptId: string) => {
     const nextQuery = { ...router.query };
@@ -163,11 +176,17 @@ export default function KapMetaKotView({
     }
   };
 
-  const handleLaunchAllScreens = () => {
-    const depts = ["chinese", "cafe", "indian", "south"];
-    depts.forEach((d) => {
-      window.open(`/kitchen?station=${d}`, `_tv_${d}`, "width=1200,height=800,menubar=no,toolbar=no");
-    });
+  const handleApplyScreenCategories = (keys: string[]) => {
+    const clean = keys.filter((k) => k && k !== "all");
+    const nextQuery = { ...router.query };
+    if (clean.length === 0 || clean.length >= 4) {
+      delete nextQuery.station;
+      delete nextQuery.stationId;
+    } else {
+      nextQuery.station = clean.join(",");
+    }
+    router.push({ pathname: router.pathname, query: nextQuery });
+    setShowCategoryTvModal(false);
   };
 
   const toggleFullscreen = () => {
@@ -178,6 +197,99 @@ export default function KapMetaKotView({
         document.exitFullscreen().catch(() => {});
       }
     } catch {}
+  };
+
+  const openCategoryTvModal = async () => {
+    const preselected = activeStationKeys.includes("all")
+      ? ["chinese", "cafe", "indian", "south"]
+      : activeStationKeys;
+    setSelectedScreenKeys(preselected);
+    setShowCategoryTvModal(true);
+    setLoadingCategoryTv(true);
+    try {
+      const [stRes, catRes] = await Promise.all([
+        authedFetch("/menu/stations"),
+        authedFetch("/menu/categories"),
+      ]);
+      if (stRes.ok) {
+        const stData = await stRes.json();
+        const stList = Array.isArray(stData) ? stData : [];
+        setKotStations(stList);
+        if (stList.length >= 2) {
+          setFailoverFromStation((prev) => prev || stList[0].id);
+          setFailoverToStation((prev) => prev || stList[1].id);
+        } else if (stList.length === 1) {
+          setFailoverFromStation((prev) => prev || stList[0].id);
+          setFailoverToStation((prev) => prev || stList[0].id);
+        }
+      }
+      if (catRes.ok) {
+        const catData = await catRes.json();
+        setKotCategories(Array.isArray(catData) ? catData : []);
+      }
+    } catch {
+      // ignore
+    } finally {
+      setLoadingCategoryTv(false);
+    }
+  };
+
+  const handleRerouteCategoryToTv = async (categoryId: string, toStationId: string) => {
+    if (!toStationId) return;
+    setSavingCategoryTv(true);
+    try {
+      const res = await authedFetch("/kitchen/stations/reroute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ categoryId, toStation: toStationId, moveActiveTickets: true }),
+      });
+      if (res.ok) {
+        setKotCategories((prev) =>
+          prev.map((c) => (c.id === categoryId ? { ...c, station_id: toStationId, stationId: toStationId } : c))
+        );
+        const stName = kotStations.find((s) => s.id === toStationId)?.name || "working TV";
+        setToastMessage(`✅ Category moved to ${stName}!`);
+        setTimeout(() => setToastMessage(null), 3000);
+      }
+    } finally {
+      setSavingCategoryTv(false);
+    }
+  };
+
+  const handleFailoverStation = async () => {
+    if (!failoverFromStation || !failoverToStation || failoverFromStation === failoverToStation) {
+      alert("Select two different TV screens (Broken TV -> Working TV).");
+      return;
+    }
+    setSavingCategoryTv(true);
+    try {
+      const res = await authedFetch("/kitchen/stations/reroute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fromStation: failoverFromStation,
+          toStation: failoverToStation,
+          moveActiveTickets: true,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setKotCategories((prev) =>
+          prev.map((c) =>
+            (c.station_id || c.stationId) === failoverFromStation
+              ? { ...c, station_id: failoverToStation, stationId: failoverToStation }
+              : c
+          )
+        );
+        const toName = kotStations.find((s) => s.id === failoverToStation)?.name || "Working TV";
+        setToastMessage(
+          `✅ Moved ${data.movedCategories || 0} categories & ${data.movedTickets || 0} open KOTs to ${toName}`
+        );
+        setTimeout(() => setToastMessage(null), 4000);
+      }
+    } finally {
+      setSavingCategoryTv(false);
+    }
   };
 
   // Sync query params from router (e.g. from header search or QuickSearchModal)
@@ -491,19 +603,22 @@ export default function KapMetaKotView({
         </div>
       </div>
 
-      {/* 4 Kitchen Departments / TV Display Screens Switcher Bar */}
+      {/* Kitchen TV Screens / Category Switcher & Routing Option */}
       <div className="kitchen-department-screens-bar">
         <div className="dept-tabs-left">
-          <span className="dept-bar-label">📺 TV SCREENS / DEPARTMENTS:</span>
+          <span className="dept-bar-label">📺 TV SCREENS / CATEGORIES:</span>
           {KITCHEN_DEPARTMENTS.map((dept) => {
-            const isSelected = activeStationKey === dept.id;
+            const isSelected =
+              dept.id === "all"
+                ? activeStationKeys.includes("all")
+                : activeStationKeys.includes(dept.id);
             return (
               <button
                 key={dept.id}
                 type="button"
                 className={`dept-screen-tab ${isSelected ? "is-active-dept" : ""}`}
                 onClick={() => handleSelectDepartment(dept.id)}
-                title={`Switch to ${dept.name} (${dept.tvLabel})`}
+                title={`Switch this screen to ${dept.name} (${dept.tvLabel})`}
               >
                 <span className="dept-icon">{dept.icon}</span>
                 <span className="dept-tab-name">{dept.tvLabel}</span>
@@ -515,25 +630,11 @@ export default function KapMetaKotView({
           <button
             type="button"
             className="tv-launcher-btn"
-            onClick={() => {
-              setShowLanUrlsModal(true);
-              authedFetch("/system/network-ip")
-                .then((r) => (r.ok ? r.json() : null))
-                .then((d) => { if (d) setLanUrlsData(d); })
-                .catch(() => {});
-            }}
+            onClick={openCategoryTvModal}
             style={{ background: "#0369a1", borderColor: "#0284c7" }}
-            title="View LAN / Wi-Fi URLs to open on Kitchen TVs and Waiter Tablets"
+            title="Change category / TV routing if any TV screen is not working"
           >
-            📶 TV & Tablet IP URLs
-          </button>
-          <button
-            type="button"
-            className="tv-launcher-btn"
-            onClick={handleLaunchAllScreens}
-            title="Open all 4 kitchen department TV screens in separate windows"
-          >
-            🚀 Launch 4 TV Screens
+            🔀 Change Category TV
           </button>
           <button
             type="button"
@@ -546,12 +647,19 @@ export default function KapMetaKotView({
         </div>
       </div>
 
-      {/* Station Kiosk Banner when locked to a specific department TV screen */}
-      {activeDepartment && activeDepartment.id !== "all" && (
+      {/* Station Kiosk Banner when locked to specific department TV screen(s) */}
+      {!activeStationKeys.includes("all") && (
         <div className="station-kiosk-banner">
           <span className="kiosk-pulse-badge">🔴 LIVE TV SCREEN</span>
-          <span className="kiosk-dept-name">{activeDepartment.icon} {activeDepartment.name} ({activeDepartment.tvLabel})</span>
-          <span className="kiosk-hint">• Showing orders for {activeDepartment.name} only</span>
+          <span className="kiosk-dept-name">
+            {activeStationKeys
+              .map((k) => {
+                const d = KITCHEN_DEPARTMENTS.find((item) => item.id === k);
+                return d ? `${d.icon} ${d.tvLabel}` : k;
+              })
+              .join(" + ")}
+          </span>
+          <span className="kiosk-hint">• Showing orders for selected category screen(s)</span>
           <button
             type="button"
             className="kiosk-reset-btn"
@@ -1314,8 +1422,8 @@ export default function KapMetaKotView({
         )}
       </div>
 
-      {/* TV & Tablet LAN / Wi-Fi URLs Modal */}
-      {showLanUrlsModal && (
+      {/* Change Category / TV Failover Modal */}
+      {showCategoryTvModal && (
         <div
           style={{
             position: "fixed",
@@ -1328,7 +1436,7 @@ export default function KapMetaKotView({
             justifyContent: "center",
             padding: "16px",
           }}
-          onClick={() => setShowLanUrlsModal(false)}
+          onClick={() => setShowCategoryTvModal(false)}
         >
           <div
             style={{
@@ -1338,93 +1446,184 @@ export default function KapMetaKotView({
               border: "1px solid #cbd5e1",
               boxShadow: "0 25px 60px rgba(15, 23, 42, 0.35)",
               width: "100%",
-              maxWidth: "580px",
+              maxWidth: "660px",
+              maxHeight: "88vh",
+              overflowY: "auto",
               padding: "20px",
             }}
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #e2e8f0", paddingBottom: "10px" }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800 }}>📶 Kitchen TV & Tablet LAN / Wi-Fi Access URLs</h3>
+                <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 800 }}>🔀 Change Category &amp; TV Screen</h3>
                 <p style={{ margin: "3px 0 0 0", fontSize: "0.75rem", color: "#64748b" }}>
-                  Open these URLs in the browser on your Smart TVs, Kitchen Displays, and Waiter Tablets on the same Wi-Fi/router.
+                  If any 1 TV is not working, show multiple categories on this working screen or move categories to a working TV.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowLanUrlsModal(false)}
+                onClick={() => setShowCategoryTvModal(false)}
                 style={{ background: "#f1f5f9", border: "1px solid #cbd5e1", borderRadius: "6px", width: "28px", height: "28px", fontWeight: 700, cursor: "pointer" }}
               >
                 ✕
               </button>
             </div>
 
-            {(() => {
-              const hostIp = lanUrlsData?.primaryIp || (typeof window !== "undefined" ? window.location.hostname : "localhost");
-              const base = `http://${hostIp}:4444`;
-              const entries = [
-                { title: "📺 Master Kitchen Display (All Stations)", url: `${base}/kitchen` },
-                { title: "🥢 TV 1: Chinese Kitchen", url: `${base}/kitchen?station=chinese` },
-                { title: "☕ TV 2: Continental & Cafe", url: `${base}/kitchen?station=cafe` },
-                { title: "🍛 TV 3: Indian & Tandoor", url: `${base}/kitchen?station=indian` },
-                { title: "🥞 TV 4: South Indian & Pantry", url: `${base}/kitchen?station=south` },
-                { title: "🍽️ Waiter Tablet Order App", url: `${base}/waiter` },
-                { title: "💳 Cashier / Main POS Terminal", url: `${base}/` },
-              ];
-              return (
-                <div style={{ marginTop: "14px", display: "flex", flexDirection: "column", gap: "8px" }}>
-                  {lanUrlsData?.interfaces && lanUrlsData.interfaces.length > 0 && (
-                    <div style={{ fontSize: "0.74rem", background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "7px", padding: "7px 10px", color: "#1e3a8a" }}>
-                      <strong>Detected Host IPs:</strong>{" "}
-                      {lanUrlsData.interfaces.map((i) => `${i.isWlan ? "📶 Wi-Fi" : "🔌 LAN"} ${i.address} (${i.name})`).join(" • ")}
-                    </div>
-                  )}
-                  {entries.map((row) => (
-                    <div
-                      key={row.url}
+            {/* 1. Multi-select Categories to view on THIS working screen */}
+            <div style={{ marginTop: "14px", padding: "12px", borderRadius: "10px", background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+              <div style={{ fontSize: "0.82rem", fontWeight: 800, marginBottom: "6px" }}>
+                1. Categories Displayed on THIS Screen (Preview / Multi-TV Mode)
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
+                {KITCHEN_DEPARTMENTS.filter((d) => d.id !== "all").map((dept) => {
+                  const checked = selectedScreenKeys.includes(dept.id);
+                  return (
+                    <label
+                      key={dept.id}
                       style={{
-                        display: "flex",
-                        justifyContent: "space-between",
+                        display: "inline-flex",
                         alignItems: "center",
-                        gap: "8px",
-                        padding: "8px 10px",
+                        gap: "6px",
+                        padding: "6px 10px",
                         borderRadius: "8px",
-                        background: "#f8fafc",
-                        border: "1px solid #e2e8f0",
+                        border: `1px solid ${checked ? "#0284c7" : "#cbd5e1"}`,
+                        background: checked ? "#e0f2fe" : "#ffffff",
+                        fontSize: "0.78rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
                       }}
                     >
-                      <div>
-                        <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#0f172a" }}>{row.title}</div>
-                        <code style={{ fontSize: "0.74rem", color: "#0369a1" }}>{row.url}</code>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(row.url).catch(() => {});
-                          setCopiedTvUrl(row.url);
-                          setTimeout(() => setCopiedTvUrl(null), 1500);
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          setSelectedScreenKeys((prev) =>
+                            e.target.checked
+                              ? Array.from(new Set([...prev, dept.id]))
+                              : prev.filter((k) => k !== dept.id)
+                          );
                         }}
+                      />
+                      <span>{dept.icon} {dept.tvLabel}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleApplyScreenCategories(selectedScreenKeys)}
+                style={{
+                  padding: "7px 14px",
+                  borderRadius: "7px",
+                  border: "none",
+                  background: "#0284c7",
+                  color: "#ffffff",
+                  fontSize: "0.78rem",
+                  fontWeight: 800,
+                  cursor: "pointer",
+                }}
+              >
+                Show Selected Categories on This Screen
+              </button>
+            </div>
+
+            {/* 2. One-click TV Failover (Move all from Down TV -> Working TV) */}
+            {kotStations.length > 1 && (
+              <div style={{ marginTop: "12px", padding: "12px", borderRadius: "10px", background: "#fffbeb", border: "1px solid #fde68a" }}>
+                <div style={{ fontSize: "0.82rem", fontWeight: 800, color: "#92400e", marginBottom: "8px" }}>
+                  2. 1 TV Not Working? Move All Categories &amp; Open KOTs to Working TV
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" }}>
+                  <select
+                    value={failoverFromStation}
+                    onChange={(e) => setFailoverFromStation(e.target.value)}
+                    style={{ flex: 1, minWidth: "150px", padding: "7px 10px", borderRadius: "7px", border: "1px solid #cbd5e1", fontSize: "0.78rem", fontWeight: 600 }}
+                  >
+                    {kotStations.map((st) => (
+                      <option key={st.id} value={st.id}>From: {st.name}</option>
+                    ))}
+                  </select>
+                  <span style={{ fontWeight: 800 }}>➔</span>
+                  <select
+                    value={failoverToStation}
+                    onChange={(e) => setFailoverToStation(e.target.value)}
+                    style={{ flex: 1, minWidth: "150px", padding: "7px 10px", borderRadius: "7px", border: "1px solid #cbd5e1", fontSize: "0.78rem", fontWeight: 600 }}
+                  >
+                    {kotStations.map((st) => (
+                      <option key={st.id} value={st.id}>To Working TV: {st.name}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={savingCategoryTv}
+                    onClick={handleFailoverStation}
+                    style={{
+                      padding: "7px 14px",
+                      borderRadius: "7px",
+                      border: "none",
+                      background: "#d97706",
+                      color: "#ffffff",
+                      fontSize: "0.78rem",
+                      fontWeight: 800,
+                      cursor: savingCategoryTv ? "not-allowed" : "pointer",
+                    }}
+                  >
+                    {savingCategoryTv ? "Moving..." : "Move All Now"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 3. Individual Category -> TV Screen Assignment */}
+            <div style={{ marginTop: "14px" }}>
+              <div style={{ fontSize: "0.82rem", fontWeight: 800, marginBottom: "8px" }}>
+                3. Change Category ➔ TV Screen (Saved for Future &amp; Open Orders)
+              </div>
+              {loadingCategoryTv ? (
+                <div style={{ fontSize: "0.8rem", color: "#64748b", padding: "12px 0" }}>Loading categories &amp; TVs…</div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                  {kotCategories.map((cat) => {
+                    const currentStId = cat.station_id || cat.stationId || "";
+                    return (
+                      <div
+                        key={cat.id}
                         style={{
-                          padding: "5px 10px",
-                          borderRadius: "6px",
-                          border: "1px solid #0284c7",
-                          background: copiedTvUrl === row.url ? "#059669" : "#0369a1",
-                          color: "#ffffff",
-                          fontSize: "0.72rem",
-                          fontWeight: 700,
-                          cursor: "pointer",
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: "10px",
+                          padding: "8px 10px",
+                          borderRadius: "8px",
+                          background: "#f8fafc",
+                          border: "1px solid #e2e8f0",
                         }}
                       >
-                        {copiedTvUrl === row.url ? "✓ Copied" : "Copy URL"}
-                      </button>
-                    </div>
-                  ))}
-                  <div style={{ fontSize: "0.72rem", color: "#475569", marginTop: "4px", background: "#fffbeb", border: "1px solid #fde68a", padding: "7px 10px", borderRadius: "7px" }}>
-                    <strong>Note:</strong> If external devices cannot connect over Wi-Fi/LAN, run <code>Setup_LAN_Access.bat</code> once as Administrator on this host PC to open Windows Firewall ports <code>80, 4001, 4444</code>.
-                  </div>
+                        <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "#0f172a" }}>{cat.name}</span>
+                        <select
+                          value={currentStId}
+                          disabled={savingCategoryTv}
+                          onChange={(e) => handleRerouteCategoryToTv(cat.id, e.target.value)}
+                          style={{
+                            padding: "6px 10px",
+                            borderRadius: "6px",
+                            border: "1px solid #cbd5e1",
+                            background: "#ffffff",
+                            fontSize: "0.76rem",
+                            fontWeight: 600,
+                          }}
+                        >
+                          <option value="" disabled>Select TV Screen…</option>
+                          {kotStations.map((st) => (
+                            <option key={st.id} value={st.id}>{st.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })()}
+              )}
+            </div>
           </div>
         </div>
       )}

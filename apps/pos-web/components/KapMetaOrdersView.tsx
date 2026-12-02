@@ -154,7 +154,7 @@ export default function KapMetaOrdersView({
 
   const handleViewOrder = (orderId: string) => {
     if (onViewOrderDetails) onViewOrderDetails(orderId);
-    else router.push(`/pending-order-detail?orderId=${orderId}`);
+    else router.push(`/?orderId=${encodeURIComponent(orderId)}&inspect=1`);
   };
 
   // `onPrintBill` stays part of the public props; the per-row printer control
@@ -164,11 +164,15 @@ export default function KapMetaOrdersView({
     else handleViewOrder(orderId);
   };
 
+  const handleSettleOrder = (orderId: string) => {
+    router.push(`/?orderId=${encodeURIComponent(orderId)}`);
+  };
+
   const seedRows = useMemo(() => initialOrders.map(seedFromLegacyRow), [initialOrders]);
 
   const tabs: { key: TopTab; label: string; icon: React.ReactNode }[] = [
     { key: "LIVE", label: "Live Orders", icon: <IconBolt /> },
-    { key: "ALL", label: "Current Order", icon: <IconList /> },
+    { key: "ALL", label: "Today's / All Orders", icon: <IconList /> },
     { key: "ONLINE", label: "Online Order", icon: <IconScooter /> },
     { key: "ADVANCE", label: "Advance Order", icon: <IconCalendar /> },
   ];
@@ -209,6 +213,7 @@ export default function KapMetaOrdersView({
           mode={allOrdersMode}
           onModeChange={(m) => goToTab(m === "ADVANCE" ? "ADVANCE" : "ALL")}
           onViewOrder={handlePrintOrView}
+          onSettleOrder={handleSettleOrder}
           seedRows={seedRows}
         />
       )}

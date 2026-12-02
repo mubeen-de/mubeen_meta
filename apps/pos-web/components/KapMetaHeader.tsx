@@ -18,6 +18,7 @@ export interface KapMetaHeaderProps {
   onModeChange?: (mode: "DINE_IN" | "DELIVERY" | "PICKUP") => void;
   heldOrdersCount?: number;
   onOpenHoldDrawer?: () => void;
+  hideHamburgerMenu?: boolean;
 }
 
 export default function KapMetaHeader({
@@ -28,6 +29,7 @@ export default function KapMetaHeader({
   onModeChange,
   heldOrdersCount: heldOrdersCountProp,
   onOpenHoldDrawer,
+  hideHamburgerMenu = false,
 }: KapMetaHeaderProps) {
   const router = useRouter();
   const [me, setMe] = useState<MeResponse | null>(null);
@@ -244,41 +246,24 @@ export default function KapMetaHeader({
 
   return (
     <>
-      {/* Desktop Window Title Bar */}
-      <div className="kapmeta-window-titlebar">
-        <div className="window-title-left">
-          <div className="window-app-icon">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="#ffffff">
-              <path d="M12 2L2 9.5V22h20V9.5L12 2zm0 3.5l6 4.5v9H6v-9l6-4.5z" />
-            </svg>
-          </div>
-          <span className="window-title-text">
-            {outletName} ({outletCode}) - The Finest Restaurant Management Platform
-          </span>
-        </div>
-        <div className="window-controls-right">
-          <button type="button" className="win-btn" title="Minimize">─</button>
-          <button type="button" className="win-btn" title="Maximize">🗖</button>
-          <button type="button" className="win-btn win-close" title="Close">✕</button>
-        </div>
-      </div>
-
       {/* Main KapMeta Navigation Header */}
       <header className="kapmeta-top-header">
         {/* Left Section: Online dot, Hamburger, Logo, New Order, Search Pills */}
         <div className="header-left-cluster">
           <span className="online-indicator-dot" title="LAN / Cloud Connected"></span>
 
-          <button
-            type="button"
-            className="hamburger-menu-btn"
-            onClick={() => setShowMenuDrawer(true)}
-            title="Open kapMeta Settings & Operations Menu"
-          >
-            <span className="hamburger-line"></span>
-            <span className="hamburger-line"></span>
-            <span className="hamburger-line"></span>
-          </button>
+          {!(hideHamburgerMenu || isChef || router.pathname === "/kitchen") && (
+            <button
+              type="button"
+              className="hamburger-menu-btn"
+              onClick={() => setShowMenuDrawer(true)}
+              title="Open kapMeta Settings & Operations Menu"
+            >
+              <span className="hamburger-line"></span>
+              <span className="hamburger-line"></span>
+              <span className="hamburger-line"></span>
+            </button>
+          )}
 
           <Link href="/" className="kapmeta-brand-badge" title="KapMeta POS Home">
             <div className="brand-icon-box">
@@ -1016,61 +1001,6 @@ export default function KapMetaHeader({
       )}
 
       <style jsx>{`
-        /* Top Window Titlebar */
-        .kapmeta-window-titlebar {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          height: 24px;
-          background: #ffffff;
-          border-bottom: 1px solid #f1f5f9;
-          padding: 0 8px;
-          font-size: 0.72rem;
-          color: #475569;
-          user-select: none;
-        }
-        .window-title-left {
-          display: flex;
-          align-items: center;
-          gap: 6px;
-        }
-        .window-app-icon {
-          width: 14px;
-          height: 14px;
-          background: #d32f2f;
-          border-radius: 2px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        }
-        .window-title-text {
-          font-weight: 500;
-          color: #334155;
-          letter-spacing: -0.2px;
-        }
-        .window-controls-right {
-          display: flex;
-          align-items: center;
-          gap: 4px;
-        }
-        .win-btn {
-          background: transparent;
-          border: none;
-          padding: 2px 6px;
-          font-size: 0.75rem;
-          color: #64748b;
-          cursor: pointer;
-          border-radius: 2px;
-        }
-        .win-btn:hover {
-          background: #f1f5f9;
-          color: #0f172a;
-        }
-        .win-close:hover {
-          background: #ef4444;
-          color: #ffffff;
-        }
-
         /* Main Top Header */
         .kapmeta-top-header {
           display: flex;

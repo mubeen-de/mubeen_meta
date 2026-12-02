@@ -468,7 +468,9 @@ export default function LiveOrdersView({ onOpenOrder }: LiveOrdersViewProps) {
                           : bucket === "SWIGGY"
                           ? "Swiggy"
                           : bucket === "DINE_IN"
-                          ? `Table ${ord.tableNumber || ""}`
+                          ? ord.tableNumber
+                            ? `Dine In • Table ${ord.tableNumber}`
+                            : "Dine In"
                           : bucket === "DELIVERY"
                           ? "Delivery"
                           : "Take Away"}
@@ -492,7 +494,8 @@ export default function LiveOrdersView({ onOpenOrder }: LiveOrdersViewProps) {
                   {/* Rider / Table Status Row */}
                   <div className="lv-rider-row">
                     <span>
-                      🛵 {ord.riderName || (ord.tableNumber ? `Table ${ord.tableNumber}` : "Counter Dispatch")}
+                      {bucket === "DINE_IN" ? "🍽️" : bucket === "PICKUP" ? "🥡" : "🛵"}{" "}
+                      {ord.riderName || (ord.tableNumber ? `Table ${ord.tableNumber}` : bucket === "PICKUP" ? "Take Away Counter" : "Counter Dispatch")}
                     </span>
                     <span>{ord.riderPhone ? `📞 ${ord.riderPhone}` : ord.covers ? `👤 ${ord.covers} Persons` : ""}</span>
                     <span className={`lv-stage-chip ${isReady ? "is-ready" : ""}`}>{stageLabel}</span>

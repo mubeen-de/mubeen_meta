@@ -17,7 +17,12 @@ import {
 import type { OrderStatus, CreateOrderInput } from "@kapmeta/shared-types/orders";
 import { onOrderConfirmed, onItemsAdded } from "../orchestration/order-lifecycle";
 import { restoreItemPortionOnVoid } from "../orchestration/item-stock-depletion";
-import { settleOrderCommand } from "../orchestration/settle-order";
+import {
+  hasDuePayment,
+  isValidCustomerPhone,
+  resolveOrCreateCustomer,
+  settleOrderCommand,
+} from "../orchestration/settle-order";
 import { TaxEngine } from "@kapmeta/finance";
 import { dissolveMergeGroupForTable, expandMergeMemberIds, findLiveOrdersOnTables, occupyMergeMembers, resolveAnchorTable, stampOrderMergeLabel } from "../orchestration/table-merge";
 import { formatEscPosBill, formatEscPosKot, sendRawToThermalPrinter, sendRawToWindowsPrinter } from "../services/direct-printer";
@@ -39,33 +44,54 @@ ordersRouter.post("/orders/print-direct", requireAuth, async (req: AuthedRequest
     (payload?.target === "DINEIN_KOT" ||
       String(payload?.orderType || "").toUpperCase().includes("DINE"));
   const isWaiterBill = kind === "BILL" && payload?.target === "WAITER_BILL";
+  const isPickupBill = kind === "BILL" && payload?.target === "PICKUP_BILL";
   const explicitPrinterName = String(req.body?.printerName || "").trim();
   const dineInPrinterName = String(process.env.DINEIN_KOT_PRINTER_NAME || "").trim();
   const waiterBillPrinterName = String(process.env.WAITER_BILL_PRINTER_NAME || "").trim();
+  const pickupBillPrinterName = String(
+    process.env.PICKUP_BILL_PRINTER_NAME || waiterBillPrinterName || dineInPrinterName || ""
+  ).trim();
   const printerName =
     explicitPrinterName ||
-    (isWaiterBill ? waiterBillPrinterName : isDineInKot ? dineInPrinterName : "");
+    (isWaiterBill
+      ? waiterBillPrinterName
+      : isPickupBill
+      ? pickupBillPrinterName
+      : isDineInKot
+      ? dineInPrinterName
+      : "");
   const printerIp = String(req.body?.printerIp || process.env.THERMAL_PRINTER_IP || "").trim();
   const printerPort = Number(req.body?.printerPort || process.env.THERMAL_PRINTER_PORT || 9100);
+  const targetPrinterLabel =
+    printerName ||
+    (isWaiterBill
+      ? "RP 3220 star (Waiter Bill)"
+      : isPickupBill
+      ? "RP 3220 star (Pick Up Bill)"
+      : isDineInKot
+      ? "RP 3220 star (Dine-In KOT)"
+      : printerIp
+      ? `JP KOT & BILL (${printerIp})`
+      : "JP KOT & BILL (192.168.29.74)");
 
   if (!payload) {
-    return res.status(200).json({ ok: false, printed: false, reason: "NO_PAYLOAD" });
+    return res.status(200).json({ ok: false, printed: false, reason: "NO_PAYLOAD", targetPrinterLabel });
   }
 
   try {
     const raw = kind === "KOT" ? formatEscPosKot(payload) : formatEscPosBill(payload);
     if (printerName) {
       await sendRawToWindowsPrinter(printerName, raw);
-      return res.status(200).json({ ok: true, printed: true, printerName });
+      return res.status(200).json({ ok: true, printed: true, printerName, targetPrinterLabel });
     }
     if (printerIp) {
       await sendRawToThermalPrinter(printerIp, printerPort, raw);
-      return res.status(200).json({ ok: true, printed: true, printerIp, printerPort });
+      return res.status(200).json({ ok: true, printed: true, printerIp, printerPort, targetPrinterLabel });
     }
-    return res.status(200).json({ ok: false, printed: false, reason: "NO_PRINTER_CONFIGURED" });
+    return res.status(200).json({ ok: false, printed: false, reason: "NO_PRINTER_CONFIGURED", targetPrinterLabel });
   } catch (err: any) {
     console.warn(`[print-direct] Failed (${printerName || printerIp}):`, err?.message || err);
-    res.status(200).json({ ok: false, printed: false, reason: err?.message || "PRINTER_UNREACHABLE" });
+    res.status(200).json({ ok: false, printed: false, reason: err?.message || "PRINTER_UNREACHABLE", targetPrinterLabel });
   }
 });
 
@@ -193,34 +219,27 @@ ordersRouter.post(
         return res.status(400).json({ error: `Dining table "${body.tableNumber}" not found. Dine-In orders require a valid active table.` });
       }
     }
-    let customerId = body.customerId || undefined;
-    if (!customerId && (body.customerPhone || body.customerName)) {
-      try {
-        const phone = body.customerPhone || `cust-${Date.now()}`;
-        const existingCust = await prisma.customer.findFirst({
-          where: { phone },
-        });
-        if (existingCust) {
-          customerId = existingCust.id;
-        } else {
-          const outlet = await prisma.outlet.findUnique({
-            where: { id: outletId },
-            select: { organizationId: true },
-          });
-          const organization_id = outlet?.organizationId || "11111111-1111-1111-1111-111111111111";
-          const created = await prisma.customer.create({
-            data: {
-              organization_id,
-              outletId,
-              phone,
-              name: body.customerName || "Guest",
-            },
-          });
-          customerId = created.id;
-        }
-      } catch (err) {
-        console.error("Error auto-resolving customer:", err);
-      }
+    const isImmediateSettlement =
+      (body.action === "BILL" || body.isPaid || body.status === "COMPLETED") && !body.scheduledFireAt && body.advanceStatus !== "SCHEDULED" && !body.isAdvance;
+    const resolvedCustomer = await resolveOrCreateCustomer(prisma, outletId, {
+      customerId: body.customerId || undefined,
+      customerPhone: body.customerPhone,
+      customerName: body.customerName,
+      allowSyntheticPhone: !hasDuePayment(body.paymentMethod, body.payments),
+    }).catch((err) => {
+      console.error("Error auto-resolving customer:", err);
+      return null;
+    });
+    const customerId = resolvedCustomer?.customerId || body.customerId || undefined;
+
+    if (
+      isImmediateSettlement &&
+      hasDuePayment(body.paymentMethod, body.payments) &&
+      !isValidCustomerPhone(resolvedCustomer?.phone || body.customerPhone)
+    ) {
+      return res.status(400).json({
+        error: "Customer phone number (at least 10 digits) is required for Due / Credit payment.",
+      });
     }
 
     const idempotencyKey = body.idempotencyKey || `ord_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
@@ -338,6 +357,9 @@ ordersRouter.post(
         paymentMethod: body.paymentMethod,
         amountPaidMinor: body.amountPaidMinor,
         payments: body.payments,
+        customerId,
+        customerPhone: body.customerPhone,
+        customerName: body.customerName,
       });
     }
 
@@ -1194,6 +1216,34 @@ const handleRecordPayment = async (req: AuthedRequest, res: any) => {
       }
     }
 
+    const orderBeforePay = await prisma.order.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, outletId: true, customerId: true },
+    });
+    if (!orderBeforePay || orderBeforePay.outletId !== outletId) {
+      return res.status(404).json({ error: "Order not found" });
+    }
+
+    const resolvedCust = await resolveOrCreateCustomer(prisma, outletId, {
+      customerId: req.body.customerId || orderBeforePay.customerId || undefined,
+      customerPhone: req.body.customerPhone,
+      customerName: req.body.customerName,
+      allowSyntheticPhone: false,
+    }).catch(() => null);
+
+    if (hasDuePayment(method) && !isValidCustomerPhone(resolvedCust?.phone)) {
+      return res.status(400).json({
+        error: "Customer phone number (at least 10 digits) is required for Due / Credit payment.",
+      });
+    }
+
+    if (resolvedCust?.customerId && resolvedCust.customerId !== orderBeforePay.customerId) {
+      await prisma.order.update({
+        where: { id: req.params.id },
+        data: { customerId: resolvedCust.customerId },
+      });
+    }
+
     const payment = await orderRepo.recordPayment(
       outletId,
       req.params.id,
@@ -1676,11 +1726,15 @@ ordersRouter.post("/orders/:id/settle", requireAuth, async (req: AuthedRequest, 
       paymentMethod: req.body.paymentMethod,
       amountPaidMinor: req.body.amountPaidMinor,
       payments: req.body.payments,
+      customerId: req.body.customerId,
+      customerPhone: req.body.customerPhone,
+      customerName: req.body.customerName,
     });
     res.status(200).json(result);
   } catch (err: any) {
     console.error("Error settling order:", err);
-    res.status(500).json({ error: err.message || "Failed to settle order" });
+    const statusCode = err?.statusCode === 400 ? 400 : 500;
+    res.status(statusCode).json({ error: err.message || "Failed to settle order" });
   }
 });
 

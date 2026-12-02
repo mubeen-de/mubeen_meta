@@ -227,6 +227,7 @@ export default function KitchenMonitor() {
       <KapMetaHeader
         outletName={outletName}
         outletCode={outletCode}
+        hideHamburgerMenu
         onNewOrder={() => {
           window.location.href = "/";
         }}

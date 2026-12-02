@@ -57,6 +57,7 @@ export interface AllOrdersViewProps {
   mode: AllOrdersMode;
   onModeChange: (mode: AllOrdersMode) => void;
   onViewOrder: (orderId: string) => void;
+  onSettleOrder?: (orderId: string) => void;
   /** Optional pre-seeded rows shown until the first fetch resolves. */
   seedRows?: OrdersTableRow[];
 }
@@ -219,6 +220,58 @@ function normalizeAdvanceRow(o: any): OrdersTableRow {
   };
 }
 
+function resolveOrderCardMeta(r: OrdersTableRow): {
+  bucket: "DINE_IN" | "TAKEAWAY" | "DELIVERY" | "SWIGGY" | "ZOMATO";
+  typeLabel: string;
+  icon: string;
+  subline: string;
+} {
+  const ch = String(r.channel || "").toUpperCase();
+  const ot = String(r.orderTypeRaw || "").toUpperCase();
+  const no = String(r.orderNo || "").toUpperCase();
+
+  if (ch === "SWIGGY" || no.startsWith("SWIGGY-")) {
+    return {
+      bucket: "SWIGGY",
+      typeLabel: "Swiggy",
+      icon: "🛵",
+      subline: r.tableNumber ? `Table ${r.tableNumber}` : "Online Delivery",
+    };
+  }
+  if (ch === "ZOMATO" || no.startsWith("ZOMATO-")) {
+    return {
+      bucket: "ZOMATO",
+      typeLabel: "Zomato",
+      icon: "🛵",
+      subline: r.tableNumber ? `Table ${r.tableNumber}` : "Online Delivery",
+    };
+  }
+  if (ot === "DELIVERY" || ot === "AGGREGATOR") {
+    return {
+      bucket: "DELIVERY",
+      typeLabel: "Delivery",
+      icon: "🛵",
+      subline: r.assignTo ? `Rider/Staff: ${r.assignTo}` : "Home Delivery",
+    };
+  }
+  if (ot === "PICKUP" || ot === "TAKEAWAY") {
+    return {
+      bucket: "TAKEAWAY",
+      typeLabel: "Take Away",
+      icon: "🥡",
+      subline: r.assignTo ? `Counter • ${r.assignTo}` : "Counter Pick Up",
+    };
+  }
+  return {
+    bucket: "DINE_IN",
+    typeLabel: r.tableNumber ? `Dine In • Table ${r.tableNumber}` : "Dine In",
+    icon: "🍽️",
+    subline: r.tableNumber
+      ? `Table ${r.tableNumber}${r.assignTo ? ` • ${r.assignTo}` : ""}`
+      : r.assignTo || "Direct Dine In",
+  };
+}
+
 function buildTrendFromRows(rows: OrdersTableRow[]): TrendPoint[] {
   const byDay = new Map<string, number>();
   for (const r of rows) {
@@ -284,12 +337,14 @@ export default function AllOrdersView({
   mode,
   onModeChange,
   onViewOrder,
+  onSettleOrder,
   seedRows,
 }: AllOrdersViewProps) {
-  const defaultFrom = toDateInputValue(daysAgo(14));
-  const defaultTo = toDateInputValue(startOfToday());
+  const defaultFrom = toDateInputValue(startOfToday());
+  const defaultTo = toDateInputValue(endOfToday());
 
-  const [rangePreset, setRangePreset] = useState("D15");
+  const [rangePreset, setRangePreset] = useState("TODAY");
+  const [viewLayout, setViewLayout] = useState<"GRID" | "TABLE">("GRID");
   const [draft, setDraft] = useState<AppliedFilters>({
     fromDate: defaultFrom,
     toDate: defaultTo,
@@ -563,6 +618,27 @@ export default function AllOrdersView({
     setPage(1);
   };
 
+  type SettlementScope = "ALL" | "UNSETTLED" | "SETTLED" | "CANCELLED";
+  const activeScope: SettlementScope =
+    applied.view === "live" && !applied.status
+      ? "UNSETTLED"
+      : applied.status === "COMPLETED"
+      ? "SETTLED"
+      : applied.status === "CANCELLED"
+      ? "CANCELLED"
+      : "ALL";
+
+  const applySettlementScope = (scope: SettlementScope) => {
+    const next: AppliedFilters = {
+      ...draft,
+      view: scope === "UNSETTLED" ? "live" : "",
+      status: scope === "SETTLED" ? "COMPLETED" : scope === "CANCELLED" ? "CANCELLED" : "",
+    };
+    setDraft(next);
+    setApplied(next);
+    setPage(1);
+  };
+
   const handleShowAll = () => {
     const cleared: AppliedFilters = {
       fromDate: "",
@@ -697,6 +773,23 @@ export default function AllOrdersView({
         </div>
 
         <div className="all-head-right">
+          <div className="layout-toggle" role="group" aria-label="Orders layout toggle">
+            <button
+              type="button"
+              className={`layout-btn ${viewLayout === "GRID" ? "is-active" : ""}`}
+              onClick={() => setViewLayout("GRID")}
+            >
+              Grid View
+            </button>
+            <button
+              type="button"
+              className={`layout-btn ${viewLayout === "TABLE" ? "is-active" : ""}`}
+              onClick={() => setViewLayout("TABLE")}
+            >
+              Table View
+            </button>
+          </div>
+
           <div className="grand-total-chip">
             <span className="grand-total-label">Grand Total :</span>
             <span className="grand-total-value">
@@ -763,6 +856,27 @@ export default function AllOrdersView({
       </section>
 
       <section className="filter-card">
+        <div className="settlement-pills" role="group" aria-label="Order settlement filter">
+          <span className="settlement-label">Show:</span>
+          {(
+            [
+              { key: "ALL", label: "All Orders" },
+              { key: "UNSETTLED", label: "Unsettled (Pending)" },
+              { key: "SETTLED", label: "Settled (Paid)" },
+              { key: "CANCELLED", label: "Cancelled" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={`settlement-pill ${activeScope === item.key ? "is-active" : ""}`}
+              onClick={() => applySettlementScope(item.key)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
         <div className="filter-row">
           <label className="field">
             <span className="field-label">Start Date</span>
@@ -878,6 +992,128 @@ export default function AllOrdersView({
       {error && <div className="all-error">{error}</div>}
 
       <section className="table-card">
+        {viewLayout === "GRID" ? (
+          <div className="orders-cards-wrap">
+            {loading && rows.length === 0 ? (
+              <div className="state-cell">Loading orders…</div>
+            ) : rows.length === 0 ? (
+              <div className="state-cell">No orders match these filters.</div>
+            ) : (
+              <div className="orders-cards-grid">
+                {rows.map((r) => {
+                  const upperStatus = String(r.status || "").toUpperCase();
+                  const isCancelledOrFailed = upperStatus === "CANCELLED" || upperStatus === "FAILED";
+                  const canSettle = Boolean(onSettleOrder && !r.isSettled && !isCancelledOrFailed);
+                  const meta = resolveOrderCardMeta(r);
+                  const tone = statusTone(r.status);
+
+                  return (
+                    <div
+                      key={r.id}
+                      className={`ord-grid-card theme-${meta.bucket.toLowerCase()} ${selectedId === r.id ? "is-selected" : ""}`}
+                      style={canSettle ? { cursor: "pointer" } : undefined}
+                      onClick={() => {
+                        setSelectedId(r.id);
+                        if (canSettle && onSettleOrder) onSettleOrder(r.id);
+                      }}
+                      title={canSettle ? "Click to open in Cashier POS & Settle Payment" : undefined}
+                    >
+                      <div className={`ord-grid-head head-${meta.bucket.toLowerCase()}`}>
+                        <div className="ord-head-left">
+                          <div className="ord-bill-title">BILL: {r.orderNo}</div>
+                          <div className="ord-created-sub">{formatDateTime(r.createdAt)}</div>
+                        </div>
+
+                        <div className="ord-head-center">
+                          <span className={`ord-type-pill pill-${meta.bucket.toLowerCase()}`}>
+                            {meta.typeLabel}
+                          </span>
+                          {r.paymentMethod && (
+                            <span className="ord-pay-pill">{humanizeCode(r.paymentMethod)}</span>
+                          )}
+                        </div>
+
+                        <div className="ord-head-right">
+                          <span
+                            className={`ord-settle-state ${
+                              r.isSettled
+                                ? "is-settled"
+                                : isCancelledOrFailed
+                                ? "is-cancelled"
+                                : "is-unsettled"
+                            }`}
+                          >
+                            {r.isSettled
+                              ? "Settled"
+                              : isCancelledOrFailed
+                              ? humanizeCode(r.status)
+                              : "Unsettled"}
+                          </span>
+                          <span className="ord-raw-status">{humanizeCode(r.status)}</span>
+                        </div>
+                      </div>
+
+                      <div className="ord-meta-row">
+                        <span>
+                          {meta.icon} {meta.subline}
+                        </span>
+                        <span className={`badge tone-${tone}`}>
+                          {r.itemCount} {r.itemCount === 1 ? "Item" : "Items"}
+                        </span>
+                      </div>
+
+                      <div className="ord-cust-row">
+                        <strong>{r.customerName || "Walk-In Guest"}</strong>
+                        {r.discountMinorNum > 0 && (
+                          <span className="ord-disc-txt">
+                            Disc: ₹{formatMoney(r.discountMinorNum / 100)}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="ord-grid-foot" onClick={(e) => e.stopPropagation()}>
+                        <div className="ord-foot-left">
+                          <span className="ord-amount-chip">
+                            ₹{formatMoney(r.grandTotalMinorNum / 100)}
+                          </span>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Print bill"
+                            aria-label={`Print bill for order ${r.orderNo}`}
+                            onClick={() => onViewOrder(r.id)}
+                          >
+                            <IconPrinter />
+                          </button>
+                        </div>
+
+                        <div className="ord-foot-actions">
+                          {canSettle && onSettleOrder && (
+                            <button
+                              type="button"
+                              className="btn-row-settle"
+                              onClick={() => onSettleOrder(r.id)}
+                              title="Open in Cashier POS to Settle Amount"
+                            >
+                              💳 Settle
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn-card-info"
+                            onClick={() => onViewOrder(r.id)}
+                          >
+                            Info
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="table-scroll">
           <table className="orders-table">
             <thead>
@@ -912,6 +1148,7 @@ export default function AllOrdersView({
                 </tr>
               ) : (
                 rows.map((r) => {
+                  const upperStatus = String(r.status || "").toUpperCase();
                   const tone = statusTone(r.status);
                   const classes = ["data-row"];
                   if (r.isUpdatedAfterSave) classes.push("row-updated");
@@ -967,10 +1204,28 @@ export default function AllOrdersView({
                       </td>
                       <td>{r.paymentMethod ? humanizeCode(r.paymentMethod) : <span className="cell-blank">—</span>}</td>
                       <td>
-                        <span className={`badge tone-${tone}`}>{humanizeCode(r.status)}</span>
+                        <span className={`badge tone-${tone}`}>
+                          {r.isSettled ? "Settled" : humanizeCode(r.status)}
+                        </span>
+                        {!r.isSettled && upperStatus !== "CANCELLED" && upperStatus !== "FAILED" && (
+                          <span className="unsettled-chip">Unsettled</span>
+                        )}
                       </td>
                       <td className="nowrap">{formatDateTime(r.createdAt)}</td>
                       <td className="col-actions">
+                        {onSettleOrder && !r.isSettled && upperStatus !== "CANCELLED" && upperStatus !== "FAILED" && (
+                          <button
+                            type="button"
+                            className="btn-row-settle"
+                            title="Open in Cashier POS to Settle Amount"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSettleOrder(r.id);
+                            }}
+                          >
+                            💳 Settle
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="icon-btn"
@@ -1003,6 +1258,7 @@ export default function AllOrdersView({
             </tbody>
           </table>
         </div>
+        )}
 
         <div className="pagination-bar">
           <span className="record-count">
@@ -1355,6 +1611,298 @@ export default function AllOrdersView({
           margin: 6px 0 0 0;
           font-size: 0.75rem;
           color: var(--text-muted);
+        }
+
+        .layout-toggle {
+          display: inline-flex;
+          border: 1px solid var(--border);
+          border-radius: var(--radius-sm);
+          overflow: hidden;
+          background: var(--bg-card);
+        }
+        .layout-btn {
+          height: 32px;
+          padding: 0 11px;
+          border: none;
+          background: transparent;
+          color: var(--text-secondary);
+          font-size: 0.75rem;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .layout-btn.is-active {
+          background: var(--text-primary);
+          color: #ffffff;
+        }
+
+        .orders-cards-wrap {
+          padding: 4px 0 8px 0;
+        }
+        .orders-cards-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 12px;
+        }
+        @media (max-width: 900px) {
+          .orders-cards-grid {
+            grid-template-columns: 1fr;
+          }
+        }
+        .ord-grid-card {
+          background: var(--bg-card);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          overflow: hidden;
+          box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+          transition: transform 0.12s ease, box-shadow 0.12s ease;
+        }
+        .ord-grid-card:hover {
+          box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+        }
+        .ord-grid-card.is-selected {
+          outline: 2px solid var(--accent);
+        }
+
+        .ord-grid-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 10px 12px;
+          border-bottom: 1px solid var(--border-subtle);
+        }
+        .head-dine_in {
+          background: #eff6ff;
+        }
+        .head-takeaway {
+          background: #ecfeff;
+        }
+        .head-delivery {
+          background: #f5f3ff;
+        }
+        .head-swiggy {
+          background: #fff7ed;
+        }
+        .head-zomato {
+          background: #fef2f2;
+        }
+
+        .ord-head-left {
+          min-width: 0;
+        }
+        .ord-bill-title {
+          font-size: 0.82rem;
+          font-weight: 800;
+          color: #0f172a;
+          white-space: nowrap;
+        }
+        .ord-created-sub {
+          font-size: 0.7rem;
+          color: #475569;
+          margin-top: 2px;
+        }
+
+        .ord-head-center {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+        .ord-type-pill {
+          padding: 4px 10px;
+          border-radius: 6px;
+          font-size: 0.72rem;
+          font-weight: 800;
+          color: #ffffff;
+          white-space: nowrap;
+        }
+        .pill-dine_in {
+          background: #0284c7;
+        }
+        .pill-takeaway {
+          background: #0f172a;
+        }
+        .pill-delivery {
+          background: #6d28d9;
+        }
+        .pill-swiggy {
+          background: #f97316;
+        }
+        .pill-zomato {
+          background: #dc2626;
+        }
+        .ord-pay-pill {
+          padding: 3px 8px;
+          border-radius: 999px;
+          background: #ffffff;
+          border: 1px solid #cbd5e1;
+          font-size: 0.68rem;
+          font-weight: 700;
+          color: #334155;
+        }
+
+        .ord-head-right {
+          text-align: right;
+          display: flex;
+          flex-direction: column;
+          align-items: flex-end;
+          gap: 2px;
+        }
+        .ord-settle-state {
+          font-size: 0.75rem;
+          font-weight: 800;
+        }
+        .ord-settle-state.is-settled {
+          color: #15803d;
+        }
+        .ord-settle-state.is-unsettled {
+          color: #ea580c;
+        }
+        .ord-settle-state.is-cancelled {
+          color: #dc2626;
+        }
+        .ord-raw-status {
+          font-size: 0.68rem;
+          color: #64748b;
+          font-weight: 600;
+        }
+
+        .ord-meta-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 8px 12px;
+          font-size: 0.76rem;
+          font-weight: 600;
+          color: #334155;
+          border-bottom: 1px solid var(--border-subtle);
+          background: #ffffff;
+        }
+        .ord-cust-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 8px 12px;
+          font-size: 0.8rem;
+          color: #0f172a;
+          border-bottom: 1px solid var(--border-subtle);
+          background: #ffffff;
+        }
+        .ord-disc-txt {
+          font-size: 0.72rem;
+          color: #b45309;
+          font-weight: 700;
+        }
+        .ord-grid-foot {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 9px 12px;
+          background: #ffffff;
+        }
+        .ord-foot-left {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .ord-amount-chip {
+          padding: 5px 10px;
+          border-radius: 6px;
+          background: #f1f5f9;
+          font-size: 0.84rem;
+          font-weight: 800;
+          color: #0f172a;
+          font-variant-numeric: tabular-nums;
+        }
+        .ord-foot-actions {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .btn-card-info {
+          height: 30px;
+          padding: 0 11px;
+          border: 1px solid var(--border);
+          border-radius: var(--radius-sm);
+          background: var(--bg-card);
+          color: var(--text-primary);
+          font-size: 0.75rem;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .btn-card-info:hover {
+          background: var(--bg-subtle);
+        }
+
+        .settlement-pills {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+          margin-bottom: 10px;
+          padding-bottom: 10px;
+          border-bottom: 1px solid var(--border-subtle);
+        }
+        .settlement-label {
+          font-size: 0.72rem;
+          font-weight: 700;
+          color: var(--text-secondary);
+          text-transform: uppercase;
+          letter-spacing: 0.04em;
+        }
+        .settlement-pill {
+          height: 30px;
+          padding: 0 12px;
+          border: 1px solid var(--border);
+          border-radius: var(--radius-pill);
+          background: var(--bg-card);
+          color: var(--text-secondary);
+          font-size: 0.75rem;
+          font-weight: 700;
+          cursor: pointer;
+          transition: all 0.15s ease;
+        }
+        .settlement-pill:hover {
+          background: var(--bg-subtle);
+          color: var(--text-primary);
+        }
+        .settlement-pill.is-active {
+          background: var(--accent);
+          border-color: var(--accent);
+          color: #ffffff;
+        }
+        .unsettled-chip {
+          display: inline-block;
+          margin-left: 6px;
+          padding: 2px 7px;
+          border-radius: var(--radius-pill);
+          background: #fff7ed;
+          color: #c2410c;
+          border: 1px solid #fed7aa;
+          font-size: 0.65rem;
+          font-weight: 700;
+          white-space: nowrap;
+        }
+        .btn-row-settle {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          height: 30px;
+          padding: 0 10px;
+          border: none;
+          border-radius: var(--radius-sm);
+          background: #16a34a;
+          color: #ffffff;
+          font-size: 0.75rem;
+          font-weight: 800;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        .btn-row-settle:hover {
+          background: #15803d;
         }
 
         .filter-row {

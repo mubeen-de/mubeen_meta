@@ -266,8 +266,8 @@ export default function CaptainNavDrawer({
           left: 0;
           width: 100vw;
           height: 100vh;
-          background: rgba(2, 6, 23, 0.7);
-          backdrop-filter: blur(4px);
+          background: rgba(0, 0, 0, 0.45);
+          backdrop-filter: blur(2px);
           z-index: 200;
           display: flex;
         }
@@ -275,18 +275,18 @@ export default function CaptainNavDrawer({
         .captain-drawer-panel {
           width: 300px;
           height: 100%;
-          background: #0f172a;
-          border-right: 1px solid #1e293b;
-          box-shadow: 8px 0 30px rgba(0, 0, 0, 0.5);
+          background: #3e3e3e;
+          border-right: 1px solid #4a4a4a;
+          box-shadow: 8px 0 30px rgba(0, 0, 0, 0.4);
           display: flex;
           flex-direction: column;
           animation: slideDrawer 0.22s cubic-bezier(0.16, 1, 0.3, 1);
         }
 
         .captain-drawer-header {
-          padding: 20px 18px 16px 18px;
-          background: #1e293b;
-          border-bottom: 1px solid #334155;
+          padding: 18px 18px 14px 18px;
+          background: #383838;
+          border-bottom: 1px solid #4a4a4a;
         }
 
         .brand-badge-box {
@@ -298,13 +298,13 @@ export default function CaptainNavDrawer({
         .brand-logo-icon {
           width: 38px;
           height: 38px;
-          background: #3b82f6;
-          border-radius: 10px;
+          background: #d32f2f;
+          border-radius: 8px;
           display: flex;
           align-items: center;
           justify-content: center;
           font-size: 1.25rem;
-          box-shadow: 0 4px 10px rgba(59, 130, 246, 0.4);
+          box-shadow: 0 2px 8px rgba(211, 47, 47, 0.35);
         }
         .brand-titles {
           display: flex;
@@ -312,32 +312,32 @@ export default function CaptainNavDrawer({
           flex: 1;
         }
         .brand-title {
-          font-size: 0.875rem;
-          font-weight: 900;
-          color: #60a5fa;
-          letter-spacing: 0.5px;
+          font-size: 0.9rem;
+          font-weight: 800;
+          color: #ffffff;
+          letter-spacing: 0.4px;
         }
         .brand-subtitle {
           font-size: 0.6875rem;
-          font-weight: 800;
-          color: #94a3b8;
-          letter-spacing: 1px;
+          font-weight: 700;
+          color: #d4d4d4;
+          letter-spacing: 0.8px;
         }
         .btn-close-drawer {
           background: transparent;
           border: none;
-          color: #94a3b8;
+          color: #d4d4d4;
           font-size: 1.125rem;
           cursor: pointer;
-          padding: 4px;
-          border-radius: 6px;
+          padding: 4px 6px;
+          border-radius: 4px;
           display: flex;
           align-items: center;
           justify-content: center;
         }
         .btn-close-drawer:hover {
           color: #ffffff;
-          background: #334155;
+          background: #4a4a4a;
         }
 
         .captain-meta-info {
@@ -351,26 +351,26 @@ export default function CaptainNavDrawer({
           align-items: center;
           justify-content: space-between;
           font-size: 0.6875rem;
-          color: #94a3b8;
+          color: #d4d4d4;
         }
         .station-badge {
-          color: #facc15;
+          color: #fde047;
           font-weight: 700;
         }
         .outlet-name-text {
           font-size: 0.75rem;
-          font-weight: 700;
-          color: #e2e8f0;
+          font-weight: 600;
+          color: #ffffff;
           display: flex;
           align-items: center;
           gap: 6px;
         }
 
         .captain-menu-list {
-          padding: 12px 10px;
+          padding: 8px;
           display: flex;
           flex-direction: column;
-          gap: 4px;
+          gap: 2px;
           flex: 1;
           overflow-y: auto;
         }
@@ -382,20 +382,20 @@ export default function CaptainNavDrawer({
           padding: 12px 14px;
           background: transparent;
           border: none;
-          border-radius: 10px;
-          color: #cbd5e1;
+          border-left: 4px solid transparent;
+          border-radius: 6px;
+          color: #ffffff;
           font-size: 0.875rem;
-          font-weight: 600;
+          font-weight: 500;
           cursor: pointer;
           text-align: left;
           width: 100%;
-          transition: all 0.15s;
+          transition: background 0.12s;
           position: relative;
         }
         .menu-item-btn:hover {
-          background: #1e293b;
+          background: #4a4a4a;
           color: #ffffff;
-          transform: translateX(3px);
         }
 
         .menu-icon {
@@ -415,9 +415,9 @@ export default function CaptainNavDrawer({
         }
 
         .captain-drawer-footer {
-          padding: 14px;
-          border-top: 1px solid #1e293b;
-          background: #0b1120;
+          padding: 12px 14px;
+          border-top: 1px solid #525252;
+          background: #383838;
           display: flex;
           flex-direction: column;
           gap: 10px;
@@ -427,10 +427,10 @@ export default function CaptainNavDrawer({
           display: flex;
           align-items: center;
           gap: 10px;
-          background: #1e293b;
+          background: #333333;
           padding: 8px 12px;
-          border-radius: 10px;
-          border: 1px solid #334155;
+          border-radius: 8px;
+          border: 1px solid #4a4a4a;
         }
         .staff-avatar {
           font-size: 1.25rem;
@@ -441,14 +441,14 @@ export default function CaptainNavDrawer({
         }
         .staff-label {
           font-size: 0.625rem;
-          color: #94a3b8;
+          color: #d4d4d4;
           font-weight: 600;
           text-transform: uppercase;
         }
         .staff-name {
           font-size: 0.8125rem;
-          color: #f8fafc;
-          font-weight: 800;
+          color: #ffffff;
+          font-weight: 700;
         }
 
         .btn-logout-drawer {

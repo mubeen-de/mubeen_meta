@@ -4,7 +4,6 @@ import { useRouter } from "next/router";
 import { useAuthGuard } from "../lib/auth";
 import KapMetaHeader from "../components/KapMetaHeader";
 import KapMetaOrdersView from "../components/KapMetaOrdersView";
-import Nav from "../components/Nav";
 
 /**
  * The orders register. Each of the four tabs (Live Orders, All Orders,
@@ -48,11 +47,10 @@ export default function OrdersPage() {
       />
 
       <div className="orders-main-layout">
-        <Nav variant="sidebar" />
         <div className="orders-content-pane">
           <KapMetaOrdersView
             onBackToPos={() => router.push("/")}
-            onViewOrderDetails={(id) => router.push(`/pending-order-detail?orderId=${id}`)}
+            onViewOrderDetails={(id) => router.push(`/?orderId=${encodeURIComponent(id)}&inspect=1`)}
           />
         </div>
       </div>

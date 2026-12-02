@@ -66,6 +66,169 @@ router.patch("/stations/:stationId", requireAuth, requirePermission("menu.catego
   }
 });
 
+async function resolveStationIdByToken(outletId: string, token: string): Promise<string | null> {
+  const trimmed = String(token || "").trim();
+  if (!trimmed || trimmed.toLowerCase() === "all") return null;
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(trimmed)) {
+    return trimmed;
+  }
+  const lower = trimmed.toLowerCase();
+  let found: any = null;
+  if (lower === "indian" || lower.includes("tandoor") || lower === "indian_main") {
+    found = await prisma.station.findFirst({
+      where: {
+        outletId,
+        name: { contains: "Indian", mode: "insensitive" },
+        NOT: { name: { contains: "South", mode: "insensitive" } },
+      },
+    });
+  } else if (lower === "south" || lower.includes("pantry") || lower === "south_indian") {
+    found = await prisma.station.findFirst({
+      where: {
+        outletId,
+        name: { contains: "South", mode: "insensitive" },
+      },
+    });
+  } else if (lower === "cafe" || lower.includes("contin") || lower === "continental_cafe") {
+    found = await prisma.station.findFirst({
+      where: {
+        outletId,
+        OR: [
+          { name: { contains: "Cafe", mode: "insensitive" } },
+          { name: { contains: "Continental", mode: "insensitive" } },
+        ],
+      },
+    });
+  } else if (lower === "chinese") {
+    found = await prisma.station.findFirst({
+      where: {
+        outletId,
+        name: { contains: "Chinese", mode: "insensitive" },
+      },
+    });
+  } else {
+    found = await prisma.station.findFirst({
+      where: {
+        outletId,
+        name: { contains: trimmed, mode: "insensitive" },
+      },
+    });
+  }
+  if (found) return found.id;
+
+  const shortKeyword = trimmed.slice(0, 4);
+  const alt = shortKeyword
+    ? await prisma.station.findFirst({
+        where: {
+          outletId,
+          name: { contains: shortKeyword, mode: "insensitive" },
+        },
+      })
+    : null;
+  return alt?.id || null;
+}
+
+// POST /kitchen/stations/reroute - Move categories & open KOTs from a down/broken TV station to a working TV station
+router.post("/stations/reroute", requireAuth, requirePermission("menu.category.manage", "kot.update", "kot.read"), async (req: AuthedRequest, res) => {
+  try {
+    const outletId = req.auth!.outletId;
+    const { fromStation, toStation, categoryId, moveActiveTickets = true } = req.body || {};
+    const toStationId = await resolveStationIdByToken(outletId, String(toStation || ""));
+    if (!toStationId) {
+      return res.status(400).json({ error: "Target working TV / station is required" });
+    }
+
+    let movedCategories = 0;
+    let movedItems = 0;
+    let movedTickets = 0;
+
+    if (categoryId) {
+      const cat = await prisma.menuCategory.findFirst({
+        where: { id: String(categoryId), outletId },
+        select: { id: true },
+      });
+      if (!cat) {
+        return res.status(404).json({ error: "Category not found" });
+      }
+      await prisma.$executeRaw`
+        UPDATE menu_categories
+        SET station_id = ${toStationId}::uuid, updated_at = NOW()
+        WHERE id = ${cat.id}::uuid AND outlet_id = ${outletId}::uuid
+      `;
+      movedCategories = 1;
+      const itemsUpdated = await prisma.$executeRaw`
+        UPDATE menu_items
+        SET station_id = ${toStationId}::uuid, updated_at = NOW()
+        WHERE category_id = ${cat.id}::uuid AND outlet_id = ${outletId}::uuid
+      `;
+      movedItems = Number(itemsUpdated || 0);
+
+      if (moveActiveTickets) {
+        const activeTicketIds = await prisma.kOTTicket.findMany({
+          where: {
+            outletId,
+            status: { in: ["QUEUED", "PREPARING", "READY"] },
+            kotItems: { some: { menuItem: { categoryId: cat.id } } },
+          },
+          select: { id: true },
+        });
+        if (activeTicketIds.length > 0) {
+          const tickRes = await prisma.kOTTicket.updateMany({
+            where: { id: { in: activeTicketIds.map((t) => t.id) } },
+            data: { stationId: toStationId },
+          });
+          movedTickets = tickRes.count;
+        }
+      }
+    } else if (fromStation) {
+      const fromStationId = await resolveStationIdByToken(outletId, String(fromStation));
+      if (!fromStationId) {
+        return res.status(404).json({ error: "Source TV / station not found" });
+      }
+      const catUpdated = await prisma.$executeRaw`
+        UPDATE menu_categories
+        SET station_id = ${toStationId}::uuid, updated_at = NOW()
+        WHERE station_id = ${fromStationId}::uuid AND outlet_id = ${outletId}::uuid
+      `;
+      movedCategories = Number(catUpdated || 0);
+      const itemsUpdated = await prisma.$executeRaw`
+        UPDATE menu_items
+        SET station_id = ${toStationId}::uuid, updated_at = NOW()
+        WHERE station_id = ${fromStationId}::uuid AND outlet_id = ${outletId}::uuid
+      `;
+      movedItems = Number(itemsUpdated || 0);
+      if (moveActiveTickets) {
+        const tickRes = await prisma.kOTTicket.updateMany({
+          where: {
+            outletId,
+            stationId: fromStationId,
+            status: { in: ["QUEUED", "PREPARING", "READY"] },
+          },
+          data: { stationId: toStationId },
+        });
+        movedTickets = tickRes.count;
+      }
+    } else {
+      return res.status(400).json({ error: "Provide categoryId or fromStation" });
+    }
+
+    import("../websockets").then(({ broadcast }) => {
+      broadcast(outletId, "kot.updated", { outletId, toStationId, rerouted: true });
+    }).catch(() => {});
+
+    return res.status(200).json({
+      ok: true,
+      toStationId,
+      movedCategories,
+      movedItems,
+      movedTickets,
+    });
+  } catch (err: any) {
+    console.error("Failed to reroute kitchen TV/category:", err);
+    return res.status(500).json({ error: err.message || "Failed to reroute station" });
+  }
+});
+
 // Open tickets for the KDS board — QUEUED/PREPARING/READY, oldest first, or filtered by ticket search query.
 router.get("/kot", requireAuth, requirePermission("kot.read", "kitchen.kds.view"), async (req: AuthedRequest, res) => {
   try {
@@ -137,66 +300,19 @@ router.get("/kot", requireAuth, requirePermission("kot.read", "kitchen.kds.view"
 
     const rawStation = String(req.query.stationId || req.query.station || req.query.department || "").trim();
     if (rawStation && rawStation.toLowerCase() !== "all") {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawStation);
-      if (isUuid) {
-        whereClause.stationId = rawStation;
-      } else {
-        const lower = rawStation.toLowerCase();
-        let found: any = null;
-        if (lower === "indian" || lower.includes("tandoor") || lower === "indian_main") {
-          found = await prisma.station.findFirst({
-            where: {
-              outletId: req.auth!.outletId,
-              name: { contains: "Indian", mode: "insensitive" },
-              NOT: { name: { contains: "South", mode: "insensitive" } },
-            },
-          });
-        } else if (lower === "south" || lower.includes("pantry") || lower === "south_indian") {
-          found = await prisma.station.findFirst({
-            where: {
-              outletId: req.auth!.outletId,
-              name: { contains: "South", mode: "insensitive" },
-            },
-          });
-        } else if (lower === "cafe" || lower.includes("contin") || lower === "continental_cafe") {
-          found = await prisma.station.findFirst({
-            where: {
-              outletId: req.auth!.outletId,
-              OR: [
-                { name: { contains: "Cafe", mode: "insensitive" } },
-                { name: { contains: "Continental", mode: "insensitive" } },
-              ],
-            },
-          });
-        } else if (lower === "chinese") {
-          found = await prisma.station.findFirst({
-            where: {
-              outletId: req.auth!.outletId,
-              name: { contains: "Chinese", mode: "insensitive" },
-            },
-          });
-        } else {
-          found = await prisma.station.findFirst({
-            where: {
-              outletId: req.auth!.outletId,
-              name: { contains: rawStation, mode: "insensitive" },
-            },
-          });
-        }
-
-        if (found) {
-          whereClause.stationId = found.id;
-        } else {
-          const shortKeyword = rawStation.slice(0, 4);
-          const alt = await prisma.station.findFirst({
-            where: {
-              outletId: req.auth!.outletId,
-              name: { contains: shortKeyword, mode: "insensitive" },
-            },
-          });
-          if (alt) {
-            whereClause.stationId = alt.id;
-          }
+      const tokens = rawStation
+        .split(",")
+        .map((t) => t.trim())
+        .filter((t) => Boolean(t) && t.toLowerCase() !== "all");
+      if (tokens.length > 0) {
+        const resolvedIds = (
+          await Promise.all(tokens.map((tok) => resolveStationIdByToken(req.auth!.outletId, tok)))
+        ).filter((id): id is string => Boolean(id));
+        const uniqueIds = Array.from(new Set(resolvedIds));
+        if (uniqueIds.length === 1) {
+          whereClause.stationId = uniqueIds[0];
+        } else if (uniqueIds.length > 1) {
+          whereClause.stationId = { in: uniqueIds };
         }
       }
     }

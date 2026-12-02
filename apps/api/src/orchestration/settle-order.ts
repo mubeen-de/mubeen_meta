@@ -11,6 +11,107 @@ export interface SettleOrderInput {
   paymentMethod?: string;
   amountPaidMinor?: bigint | string | number;
   payments?: { method: string; amountMinor: bigint | string | number }[];
+  customerId?: string;
+  customerPhone?: string;
+  customerName?: string;
+}
+
+export function isValidCustomerPhone(phone?: string | null): boolean {
+  const raw = String(phone || "").trim();
+  if (!raw || raw.startsWith("cust-")) return false;
+  const digits = raw.replace(/\D/g, "");
+  return digits.length >= 10;
+}
+
+export function hasDuePayment(
+  paymentMethod?: string,
+  payments?: { method: string; amountMinor?: bigint | string | number }[]
+): boolean {
+  if (Array.isArray(payments) && payments.length > 0) {
+    return payments.some(
+      (p) => String(p.method || "").trim().toUpperCase() === "DUE" && BigInt(p.amountMinor ?? 0) > 0n
+    );
+  }
+  return String(paymentMethod || "").trim().toUpperCase() === "DUE";
+}
+
+export async function resolveOrCreateCustomer(
+  prisma: PrismaClient,
+  outletId: string,
+  opts: {
+    customerId?: string;
+    customerPhone?: string;
+    customerName?: string;
+    allowSyntheticPhone?: boolean;
+  }
+): Promise<{ customerId: string; phone: string; name: string | null } | null> {
+  const rawPhone = String(opts.customerPhone || "").trim();
+  const cleanName = String(opts.customerName || "").trim();
+
+  if (opts.customerId) {
+    const existingById = await prisma.customer.findUnique({
+      where: { id: opts.customerId },
+      select: { id: true, phone: true, name: true },
+    });
+    if (existingById) {
+      if (rawPhone && (!existingById.phone || existingById.phone.startsWith("cust-"))) {
+        const updated = await prisma.customer.update({
+          where: { id: existingById.id },
+          data: {
+            phone: rawPhone,
+            ...(cleanName && (!existingById.name || existingById.name === "Guest") ? { name: cleanName } : {}),
+          },
+          select: { id: true, phone: true, name: true },
+        }).catch(() => existingById);
+        return { customerId: updated.id, phone: updated.phone, name: updated.name };
+      }
+      if (!rawPhone) {
+        return { customerId: existingById.id, phone: existingById.phone, name: existingById.name };
+      }
+    }
+  }
+
+  const phoneToUse = rawPhone || (opts.allowSyntheticPhone && cleanName ? `cust-${Date.now()}` : "");
+  if (!phoneToUse) return null;
+
+  const outlet = await prisma.outlet.findUnique({
+    where: { id: outletId },
+    select: { organizationId: true },
+  });
+  const organization_id = outlet?.organizationId || "11111111-1111-1111-1111-111111111111";
+
+  const existingCust = await prisma.customer.findFirst({
+    where: {
+      OR: [
+        { organization_id, phone: phoneToUse },
+        { phone: phoneToUse },
+      ],
+    },
+    select: { id: true, phone: true, name: true },
+  });
+
+  if (existingCust) {
+    if (cleanName && (!existingCust.name || existingCust.name === "Guest")) {
+      const updated = await prisma.customer.update({
+        where: { id: existingCust.id },
+        data: { name: cleanName },
+        select: { id: true, phone: true, name: true },
+      }).catch(() => existingCust);
+      return { customerId: updated.id, phone: updated.phone, name: updated.name };
+    }
+    return { customerId: existingCust.id, phone: existingCust.phone, name: existingCust.name };
+  }
+
+  const created = await prisma.customer.create({
+    data: {
+      organization_id,
+      outletId,
+      phone: phoneToUse,
+      name: cleanName || "Guest",
+    },
+    select: { id: true, phone: true, name: true },
+  });
+  return { customerId: created.id, phone: created.phone, name: created.name };
 }
 
 export interface SettleOrderResult {
@@ -187,6 +288,27 @@ export async function settleOrderCommand(
         `Cannot take payment or settle bill: Order has ${unservedKots.length} unserved KOT item(s) in kitchen. All items must be marked as served to table before payment can be accepted.`
       );
     }
+  }
+
+  const resolvedCustomer = await resolveOrCreateCustomer(prisma, outletId, {
+    customerId: input.customerId || order.customerId || undefined,
+    customerPhone: input.customerPhone,
+    customerName: input.customerName,
+    allowSyntheticPhone: false,
+  });
+
+  if (hasDuePayment(input.paymentMethod, input.payments) && !isValidCustomerPhone(resolvedCustomer?.phone)) {
+    const err: any = new Error("Customer phone number (at least 10 digits) is required for Due / Credit payment.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  if (resolvedCustomer?.customerId && resolvedCustomer.customerId !== order.customerId) {
+    await prisma.order.update({
+      where: { id: orderId },
+      data: { customerId: resolvedCustomer.customerId },
+    });
+    order.customerId = resolvedCustomer.customerId;
   }
 
   const isTakeaway = order.orderType === "PICKUP" || String(order.orderType) === "TAKEAWAY";

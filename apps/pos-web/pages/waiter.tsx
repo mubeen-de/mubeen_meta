@@ -441,6 +441,14 @@ export default function WaiterDashboard() {
   const [loadingBill, setLoadingBill] = useState(false);
   const [paymentAmount, setPaymentAmount] = useState<string>("");
   const [paymentMethod, setPaymentMethod] = useState<string>("CASH");
+  const [partialAmounts, setPartialAmounts] = useState<{ CASH: string; UPI: string; CARD: string; DUE: string }>({
+    CASH: "",
+    UPI: "",
+    CARD: "",
+    DUE: "",
+  });
+  const [customerPhoneInput, setCustomerPhoneInput] = useState<string>("");
+  const [customerNameInput, setCustomerNameInput] = useState<string>("");
   const [tipInput, setTipInput] = useState<string>("");
   const [serviceChargeInput, setServiceChargeInput] = useState<string>("");
   const [savingCharges, setSavingCharges] = useState(false);
@@ -1381,27 +1389,6 @@ export default function WaiterDashboard() {
     }
   };
 
-  const voidItem = async (itemId: string) => {
-    const reasonCode = prompt("Reason for voiding this item?");
-    if (!reasonCode) return;
-    try {
-      const res = await authedFetch(`/orders/${manageOrder?.id}/items/${itemId}/void`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reasonCode }),
-      });
-      if (res.ok) {
-        await refreshManageOrder();
-        fetchMenu();
-      } else {
-        const errData = await res.json();
-        setOrderError(errData.error || "Failed to void item");
-      }
-    } catch (e) {
-      setOrderError("Network error voiding item");
-    }
-  };
-
   // Transfer: move active order from one table to a chosen vacant table
   const startTransfer = (table: DiningTable) => {
     const isManagerOrAdmin = me?.roles?.some((r: string) => ["ADMIN", "SUPER_ADMIN", "MANAGER", "CASHIER"].includes(r));
@@ -1537,27 +1524,31 @@ export default function WaiterDashboard() {
       ]);
       if (billRes.ok) {
         const b = await billRes.json();
-        if ((!b.items || b.items.length === 0) && orderRes && orderRes.ok) {
+        let ordInfo: any = null;
+        if (orderRes && orderRes.ok) {
           try {
-            const ord = await orderRes.json();
-            if (Array.isArray(ord.items) && ord.items.length > 0) {
-              b.items = ord.items.filter((i: any) => !i.isVoided).map((i: any) => ({
-                id: i.id,
-                name: i.menuItemName || i.name || "Item",
-                quantity: i.quantity,
-                unitPriceMinor: i.unitPriceMinor || i.unitPrice || 0,
-                subtotalMinor: i.subtotalMinor || i.subtotal || 0,
-                course: i.course,
-                seatNumber: i.seatNumber,
-                notes: i.notes,
-              }));
-            }
+            ordInfo = await orderRes.json();
           } catch {}
+        }
+        if ((!b.items || b.items.length === 0) && ordInfo && Array.isArray(ordInfo.items) && ordInfo.items.length > 0) {
+          b.items = ordInfo.items.filter((i: any) => !i.isVoided).map((i: any) => ({
+            id: i.id,
+            name: i.menuItemName || i.name || "Item",
+            quantity: i.quantity,
+            unitPriceMinor: i.unitPriceMinor || i.unitPrice || 0,
+            subtotalMinor: i.subtotalMinor || i.subtotal || 0,
+            course: i.course,
+            seatNumber: i.seatNumber,
+            notes: i.notes,
+          }));
         }
         setBill(b);
         setPaymentAmount((Number(b.dueMinor) / 100).toFixed(2));
         setTipInput((Number(b.tipTotalMinor) / 100).toFixed(2));
         setServiceChargeInput((Number(b.serviceChargeTotalMinor) / 100).toFixed(2));
+        setPartialAmounts({ CASH: "", UPI: "", CARD: "", DUE: "" });
+        setCustomerPhoneInput(ordInfo?.customerPhone ? String(ordInfo.customerPhone) : "");
+        setCustomerNameInput(ordInfo?.customerName ? String(ordInfo.customerName) : "");
       }
     } catch (e) {
       console.error("Failed to load bill", e);
@@ -1666,12 +1657,74 @@ export default function WaiterDashboard() {
       return;
     }
 
+    const trimmedPhone = customerPhoneInput.trim();
+    const phoneDigits = trimmedPhone.replace(/\D/g, "");
+    const partialSplitList = (["CASH", "UPI", "CARD", "DUE"] as const)
+      .map((m) => ({
+        method: m,
+        amountMinor: Math.round(Number(partialAmounts[m] || 0) * 100),
+      }))
+      .filter((p) => p.amountMinor > 0);
+    const isPartialMode = paymentMethod === "PART" && overrideAmountMinor === undefined;
+    const usesDue = isPartialMode
+      ? partialSplitList.some((p) => p.method === "DUE" && p.amountMinor > 0)
+      : paymentMethod === "DUE";
+
+    if (usesDue && (phoneDigits.length < 10 || trimmedPhone.startsWith("cust-"))) {
+      showPickupNotification("⚠️ Enter customer phone number (at least 10 digits) for Due / Credit payment.");
+      return;
+    }
+
     setSubmittingPayment(true);
     try {
       await applyCharges();
       const latestBillRes = await authedFetch(`/orders/${bill.orderId}/bill`);
       const latestBill = latestBillRes.ok ? await latestBillRes.json() : bill;
       if (latestBillRes.ok) setBill(latestBill);
+
+      if (isPartialMode) {
+        const dueTargetMinor = Number(latestBill.dueMinor || 0);
+        const partialSumMinor = partialSplitList.reduce((s, p) => s + p.amountMinor, 0);
+        if (partialSplitList.length === 0 || Math.abs(partialSumMinor - dueTargetMinor) > 100) {
+          showPickupNotification(
+            `⚠️ Partial payment total (₹${(partialSumMinor / 100).toFixed(2)}) must match Balance Due (₹${(dueTargetMinor / 100).toFixed(2)}).`
+          );
+          setSubmittingPayment(false);
+          return;
+        }
+        const settleRes = await authedFetch(`/orders/${bill.orderId}/settle`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            paymentMethod: partialSplitList.length > 1 ? "SPLIT" : partialSplitList[0].method,
+            amountPaidMinor: partialSumMinor,
+            payments: partialSplitList,
+            customerPhone: trimmedPhone || undefined,
+            customerName: customerNameInput.trim() || undefined,
+          }),
+        });
+        if (!settleRes.ok) {
+          const errData = await settleRes.json().catch(() => ({}));
+          showPickupNotification(errData.error || "Partial payment settle failed");
+          setSubmittingPayment(false);
+          return;
+        }
+        if (billTable) {
+          await authedFetch(`/tables/${billTable.id}/status`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status: "DIRTY" }),
+          }).catch(() => null);
+          setBillTable(null);
+        }
+        setPartialAmounts({ CASH: "", UPI: "", CARD: "", DUE: "" });
+        fetchTables();
+        fetchMyStats();
+        showPickupNotification("Partial payment settled! Table needs cleaning 🧹");
+        setSubmittingPayment(false);
+        return;
+      }
+
       const amountMinor =
         overrideAmountMinor ??
         (Number(latestBill.dueMinor) || Math.round(parseFloat(paymentAmount) * 100));
@@ -1684,7 +1737,11 @@ export default function WaiterDashboard() {
         const settleRes = await authedFetch(`/orders/${bill.orderId}/settle`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ paymentMethod }),
+          body: JSON.stringify({
+            paymentMethod,
+            customerPhone: trimmedPhone || undefined,
+            customerName: customerNameInput.trim() || undefined,
+          }),
         });
         await authedFetch(`/tables/${billTable.id}/status`, {
           method: "PATCH",
@@ -1701,7 +1758,13 @@ export default function WaiterDashboard() {
       const res = await authedFetch(`/orders/${bill.orderId}/payments`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amountMinor, method: paymentMethod, seatNumber }),
+        body: JSON.stringify({
+          amountMinor,
+          method: paymentMethod,
+          seatNumber,
+          customerPhone: trimmedPhone || undefined,
+          customerName: customerNameInput.trim() || undefined,
+        }),
       });
       if (res.ok) {
         const refreshed = await authedFetch(`/orders/${bill.orderId}/bill`);
@@ -1712,7 +1775,11 @@ export default function WaiterDashboard() {
             const settleRes = await authedFetch(`/orders/${bill.orderId}/settle`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ paymentMethod }),
+              body: JSON.stringify({
+                paymentMethod,
+                customerPhone: trimmedPhone || undefined,
+                customerName: customerNameInput.trim() || undefined,
+              }),
             });
             // #region agent log
             fetch("http://127.0.0.1:7323/ingest/28c85a32-5ef1-4fe5-9437-78139f7a5bfb", {
@@ -2245,13 +2312,6 @@ export default function WaiterDashboard() {
                               {kitchenItemLabel(i.kitchenStatus)}
                             </span>
                           </span>
-                          <button
-                            onClick={() => voidItem(i.id)}
-                            className="text-[10px] text-rose-400 hover:text-rose-300 font-bold bg-rose-950/40 border border-rose-800/30 px-2 py-0.5 rounded hover:bg-rose-900/60 transition shrink-0"
-                            title="Void item from kitchen order (requires cancellation reason)"
-                          >
-                            ✕ Void
-                          </button>
                         </div>
                       ))}
                     </div>
@@ -3502,18 +3562,40 @@ export default function WaiterDashboard() {
                       </div>
                     );
                   }
+                  const billDueMinor = Number(bill.dueMinor || 0);
+                  const waiterEnteredList = (["CASH", "UPI", "CARD", "DUE"] as const).map((m) => ({
+                    method: m,
+                    amountMinor: Math.round(Number(partialAmounts[m] || 0) * 100),
+                  }));
+                  const waiterEnteredMinor = waiterEnteredList.reduce((s, p) => s + p.amountMinor, 0);
+                  const waiterRemainingMinor = billDueMinor - waiterEnteredMinor;
+                  const isPartialMatched = waiterEnteredMinor > 0 && Math.abs(waiterRemainingMinor) <= 100;
+                  const partialDueMinor = waiterEnteredList.find((p) => p.method === "DUE")?.amountMinor || 0;
+                  const needsPhoneForDue =
+                    paymentMethod === "DUE" || (paymentMethod === "PART" && partialDueMinor > 0);
+                  const trimmedDuePhone = customerPhoneInput.trim();
+                  const isWaiterDuePhoneValid =
+                    !needsPhoneForDue ||
+                    (trimmedDuePhone.replace(/\D/g, "").length >= 10 && !trimmedDuePhone.startsWith("cust-"));
+                  const canSubmitWaiterPayment =
+                    !submittingPayment &&
+                    !hasPendingFood &&
+                    isWaiterDuePhoneValid &&
+                    (paymentMethod !== "PART" || isPartialMatched);
+
                   return (
                   <>
-                    <div className="flex gap-1.5">
-                      {(["CASH", "CARD", "UPI", "DUE", "OTHER"] as const).map((m) => (
+                    <div className="flex gap-1.5 flex-wrap">
+                      {(["CASH", "CARD", "UPI", "DUE", "PART", "OTHER"] as const).map((m) => (
                         <button
                           key={m}
+                          type="button"
                           onClick={() => setPaymentMethod(m)}
-                          className={`flex-1 py-1.5 rounded-lg text-[10px] font-bold transition-all ${
+                          className={`flex-1 min-w-[50px] py-1.5 rounded-lg text-[10px] font-bold transition-all ${
                             paymentMethod === m ? "bg-indigo-600 text-white" : "bg-slate-800 text-slate-400"
                           }`}
                         >
-                          {m}
+                          {m === "PART" ? "PART" : m}
                         </button>
                       ))}
                     </div>
@@ -3529,20 +3611,120 @@ export default function WaiterDashboard() {
                         <div className="text-[9px] text-slate-400">Settled to hotel guest folio / custom tender</div>
                       </div>
                     )}
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={paymentAmount}
-                      onChange={(e) => setPaymentAmount(e.target.value)}
-                      disabled={hasPendingFood}
-                      className="bg-slate-950 border border-slate-800 disabled:opacity-50 rounded-xl px-4 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
-                    />
+                    {paymentMethod === "PART" ? (
+                      <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5 flex flex-col gap-2">
+                        <div className="flex justify-between items-center text-[11px] font-bold text-slate-300 pb-1 border-b border-slate-800/80">
+                          <span>💳 Partial / Split Payment</span>
+                          <span className="text-indigo-400">Due: ₹{(billDueMinor / 100).toFixed(2)}</span>
+                        </div>
+                        {(
+                          [
+                            { key: "CASH", label: "💵 Cash" },
+                            { key: "UPI", label: "📱 UPI" },
+                            { key: "CARD", label: "💳 Card" },
+                            { key: "DUE", label: "📝 Due / Credit" },
+                          ] as const
+                        ).map(({ key, label }) => {
+                          const currentKeyMinor = Math.round(Number(partialAmounts[key] || 0) * 100);
+                          const fillRemainingMinor = Math.max(0, billDueMinor - (waiterEnteredMinor - currentKeyMinor));
+                          return (
+                            <div key={key} className="flex items-center gap-2">
+                              <span className="w-24 text-[11px] font-semibold text-slate-300 shrink-0">{label}</span>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                placeholder="0.00"
+                                value={partialAmounts[key]}
+                                disabled={hasPendingFood}
+                                onChange={(e) =>
+                                  setPartialAmounts((prev) => ({ ...prev, [key]: e.target.value }))
+                                }
+                                className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-bold focus:outline-none focus:border-indigo-500"
+                              />
+                              <button
+                                type="button"
+                                disabled={hasPendingFood}
+                                onClick={() =>
+                                  setPartialAmounts((prev) => ({
+                                    ...prev,
+                                    [key]: (fillRemainingMinor / 100).toFixed(2),
+                                  }))
+                                }
+                                className="px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-indigo-600 text-[10px] font-bold text-indigo-300 hover:text-white transition shrink-0"
+                              >
+                                Fill Rem
+                              </button>
+                            </div>
+                          );
+                        })}
+                        <div
+                          className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold flex justify-between items-center ${
+                            isPartialMatched
+                              ? "bg-emerald-950/60 border border-emerald-700/50 text-emerald-300"
+                              : "bg-amber-950/50 border border-amber-700/40 text-amber-300"
+                          }`}
+                        >
+                          <span>Entered: ₹{(waiterEnteredMinor / 100).toFixed(2)}</span>
+                          <span>
+                            {isPartialMatched
+                              ? "✓ Exact Match"
+                              : waiterRemainingMinor > 0
+                              ? `Remaining: ₹${(waiterRemainingMinor / 100).toFixed(2)}`
+                              : `Excess: ₹${(Math.abs(waiterRemainingMinor) / 100).toFixed(2)}`}
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={paymentAmount}
+                        onChange={(e) => setPaymentAmount(e.target.value)}
+                        disabled={hasPendingFood}
+                        className="bg-slate-950 border border-slate-800 disabled:opacity-50 rounded-xl px-4 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"
+                      />
+                    )}
+                    {needsPhoneForDue && (
+                      <div
+                        className={`rounded-xl p-2.5 border flex flex-col gap-1.5 ${
+                          isWaiterDuePhoneValid
+                            ? "bg-emerald-950/40 border-emerald-700/50"
+                            : "bg-amber-950/50 border-amber-600/60"
+                        }`}
+                      >
+                        <div className="text-[11px] font-bold text-slate-200">
+                          📞 Customer Phone Required for Due
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          <input
+                            type="tel"
+                            placeholder="10-digit Phone Number *"
+                            value={customerPhoneInput}
+                            onChange={(e) => setCustomerPhoneInput(e.target.value)}
+                            className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-semibold focus:outline-none focus:border-amber-400"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Customer Name (optional)"
+                            value={customerNameInput}
+                            onChange={(e) => setCustomerNameInput(e.target.value)}
+                            className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500"
+                          />
+                        </div>
+                        {!isWaiterDuePhoneValid && (
+                          <div className="text-[10px] text-amber-300 font-semibold">
+                            Enter at least 10 digits so we can call this customer later to collect Due.
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <button
                       onClick={() => submitPayment()}
-                      disabled={submittingPayment || hasPendingFood}
+                      disabled={!canSubmitWaiterPayment}
                       title={hasPendingFood ? "All items must be served to the table before taking payment" : ""}
                       className={`w-full rounded-xl py-3 text-xs font-bold transition-all ${
-                        hasPendingFood
+                        !canSubmitWaiterPayment
                           ? "bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700/80"
                           : "bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 text-white shadow-lg shadow-emerald-600/20"
                       }`}
@@ -3551,6 +3733,8 @@ export default function WaiterDashboard() {
                         ? "Processing..."
                         : hasPendingFood
                         ? "🚫 Serve Food Before Payment"
+                        : paymentMethod === "PART"
+                        ? "✓ Settle Partial Payment"
                         : "Take Payment (Full Order)"}
                     </button>
                   </>
