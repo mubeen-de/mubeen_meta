@@ -74,14 +74,22 @@ async function resolveStationIdByToken(outletId: string, token: string): Promise
   }
   const lower = trimmed.toLowerCase();
   let found: any = null;
-  if (lower === "indian" || lower.includes("tandoor") || lower === "indian_main") {
+  if (lower === "indian" || lower.includes("dosa") || lower.includes("tandoor") || lower === "indian_main") {
     found = await prisma.station.findFirst({
       where: {
         outletId,
-        name: { contains: "Indian", mode: "insensitive" },
-        NOT: { name: { contains: "South", mode: "insensitive" } },
+        name: { contains: "Dosa Dep", mode: "insensitive" },
       },
     });
+    if (!found) {
+      found = await prisma.station.findFirst({
+        where: {
+          outletId,
+          name: { contains: "Indian", mode: "insensitive" },
+          NOT: { name: { contains: "South", mode: "insensitive" } },
+        },
+      });
+    }
   } else if (lower === "south" || lower.includes("pantry") || lower === "south_indian") {
     found = await prisma.station.findFirst({
       where: {

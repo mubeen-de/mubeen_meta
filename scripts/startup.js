@@ -59,6 +59,9 @@ try {
   console.log('  \x1b[33m[WARN] Catalog verification note: ' + (e.message || '') + '\x1b[0m');
 }
 
+const isWin = process.platform === 'win32';
+const npmCmd = isWin ? 'npm.cmd' : 'npm';
+
 // 3. Clean stale listeners on ports 4001, 4444
 console.log('\x1b[36m[2/4] Checking and clearing port listeners on 4001 and 4444...\x1b[0m');
 try {
@@ -83,9 +86,6 @@ function appendToLog(filePath, data) {
 console.log('\x1b[36m[3/4] Launching Backend API Gateway and Frontend POS Web UI...\x1b[0m');
 console.log(`  - API Gateway (Port 4001) -> Logging to logs/api/api-${currentDate}.log`);
 console.log(`  - POS Web UI  (Port 4444) -> Logging to logs/pos-web/pos-web-${currentDate}.log`);
-
-const isWin = process.platform === 'win32';
-const npmCmd = isWin ? 'npm.cmd' : 'npm';
 
 const apiProc = spawn(npmCmd, ['run', 'dev', '-w', '@kapmeta/api'], {
   cwd: rootDir,

@@ -59,7 +59,16 @@ if not exist agents mkdir agents
 if not exist brain mkdir brain
 
 :: 3. Ensure PostgreSQL server is running on port 5432
-powershell -NoProfile -Command "$pgCtl = if (Test-Path '.\pgsql\bin\pg_ctl.exe') { '.\pgsql\bin\pg_ctl.exe' } elseif (Test-Path 'C:\Kapmeta_POS\pgsql\bin\pg_ctl.exe') { 'C:\Kapmeta_POS\pgsql\bin\pg_ctl.exe' } elseif (Test-Path 'C:\Program Files\PostgreSQL\16\bin\pg_ctl.exe') { 'C:\Program Files\PostgreSQL\16\bin\pg_ctl.exe' } else { $null }; $pgData = if (Test-Path '.\pgsql\data') { '.\pgsql\data' } elseif (Test-Path 'C:\Kapmeta_POS\pgsql\data') { 'C:\Kapmeta_POS\pgsql\data' } elseif (Test-Path 'C:\Program Files\PostgreSQL\16\data') { 'C:\Program Files\PostgreSQL\16\data' } else { $null }; if (!(Test-NetConnection -ComputerName 127.0.0.1 -Port 5432 -InformationLevel Quiet)) { Write-Host '[DATABASE] Starting PostgreSQL Server on port 5432...'; if ($pgData -and (Test-Path \"$pgData\postmaster.pid\")) { $p = (Get-Content \"$pgData\postmaster.pid\" -TotalCount 1); if (!(Get-Process -Id $p -ErrorAction SilentlyContinue)) { Remove-Item \"$pgData\postmaster.pid\" -Force } }; if ($pgCtl -and $pgData) { & $pgCtl start -D $pgData -o '-h localhost' -w -t 60 } else { net start postgresql-x64-16 } }"
+if exist ".\pgsql\bin\pg_ctl.exe" (
+    .\pgsql\bin\pg_ctl.exe status -D .\pgsql\data >nul 2>&1
+    if errorlevel 1 (
+        echo [DATABASE] Starting PostgreSQL Server on port 5432...
+        if exist ".\pgsql\data\postmaster.pid" del /f /q ".\pgsql\data\postmaster.pid" >nul 2>&1
+        .\pgsql\bin\pg_ctl.exe start -D .\pgsql\data -o "-h localhost" -w -t 60
+    )
+) else (
+    powershell -NoProfile -Command "if (!(Test-NetConnection -ComputerName 127.0.0.1 -Port 5432 -InformationLevel Quiet)) { net start postgresql-x64-16 }"
+)
 
 :: 4. Launch application runner and process orchestrator
 echo [LAUNCH] Executing application runner and process orchestrator...

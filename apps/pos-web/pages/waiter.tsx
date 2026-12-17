@@ -414,6 +414,10 @@ export default function WaiterDashboard() {
   const [activeTable, setActiveTable] = useState<DiningTable | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [coversCount, setCoversCount] = useState<number>(2);
+  const [pendingConfirmTable, setPendingConfirmTable] = useState<DiningTable | null>(null);
+  const [confirmCovers, setConfirmCovers] = useState<number>(2);
+  const [confirmCustomerName, setConfirmCustomerName] = useState<string>("");
+  const [confirmCustomerPhone, setConfirmCustomerPhone] = useState<string>("");
   const [selectedCourse, setSelectedCourse] = useState<Course>("STARTER");
   const [selectedSeat, setSelectedSeat] = useState<number | null>(null);
   const [dietaryFilter, setDietaryFilter] = useState<DietaryFilter>("ALL");
@@ -1069,11 +1073,11 @@ export default function WaiterDashboard() {
     }
   }, [cart, activeTable, manageOrder]);
 
-  const openNewOrder = (table: DiningTable) => {
+  const proceedOpenNewOrder = (table: DiningTable, confirmedCovers: number) => {
     isWaiterLoadedRef.current = false;
     loadedWaiterTableRef.current = table.tableNumber;
     setActiveTable(table);
-    setCoversCount(table.capacity || 2);
+    setCoversCount(confirmedCovers);
     setManageOrder(null);
     let loaded = false;
     if (typeof window !== "undefined") {
@@ -1092,6 +1096,13 @@ export default function WaiterDashboard() {
       setCart([]);
     }
     isWaiterLoadedRef.current = true;
+  };
+
+  const openNewOrder = (table: DiningTable) => {
+    setConfirmCovers((table as any).covers || table.capacity || 2);
+    setConfirmCustomerName("");
+    setConfirmCustomerPhone("");
+    setPendingConfirmTable(table);
   };
 
   // Place Table Order — courseFilter fires only that course's cart lines (course-wise firing);
@@ -1119,6 +1130,9 @@ export default function WaiterDashboard() {
       orderType: "DINE_IN",
       diningTableId: activeTable.mergePrimaryTableId || activeTable.id,
       tableNumber: activeTable.tableNumber,
+      covers: coversCount,
+      customerName: confirmCustomerName.trim() || undefined,
+      customerPhone: confirmCustomerPhone.trim() || undefined,
       waiterId: me?.userId,
       idempotencyKey,
       lines,
@@ -3531,6 +3545,114 @@ export default function WaiterDashboard() {
             setIsUnsuccessfulModalOpen(false);
           }}
         />
+      )}
+
+      {/* Customer Confirmation Popup before taking order (Waiter only) */}
+      {pendingConfirmTable && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-5 shadow-2xl flex flex-col gap-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-white">
+                  👋 Customer Confirmation — Table {pendingConfirmTable.tableNumber}
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Confirm how many guests you are serving before taking the order.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingConfirmTable(null)}
+                className="text-slate-400 hover:text-white text-sm font-bold px-2 py-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <label className="text-xs font-bold text-slate-300">
+                Guests / Persons Serving *
+              </label>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[1, 2, 3, 4, 5, 6, 8, 10].map((cnt) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    onClick={() => setConfirmCovers(cnt)}
+                    className={`py-2 rounded-xl text-xs font-extrabold border transition-all ${
+                      confirmCovers === cnt
+                        ? "bg-indigo-600 border-indigo-400 text-white shadow-md"
+                        : "bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700"
+                    }`}
+                  >
+                    {cnt} {cnt === 1 ? "Guest" : "Guests"}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 mt-1">
+                <span className="text-xs text-slate-400 font-semibold">Custom Count</span>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCovers((c) => Math.max(1, c - 1))}
+                    className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold"
+                  >
+                    -
+                  </button>
+                  <span className="text-sm font-extrabold text-indigo-400 min-w-[24px] text-center">
+                    {confirmCovers}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCovers((c) => c + 1)}
+                    className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                placeholder="Customer Name (optional)"
+                value={confirmCustomerName}
+                onChange={(e) => setConfirmCustomerName(e.target.value)}
+                className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+              />
+              <input
+                type="tel"
+                placeholder="Phone (optional)"
+                value={confirmCustomerPhone}
+                onChange={(e) => setConfirmCustomerPhone(e.target.value)}
+                className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingConfirmTable(null)}
+                className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-all"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const t = pendingConfirmTable;
+                  const c = Math.max(1, confirmCovers);
+                  setPendingConfirmTable(null);
+                  proceedOpenNewOrder(t, c);
+                }}
+                className="flex-1 py-2.5 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/20 transition-all"
+              >
+                ✓ Confirm & Take Order
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Customer Menu QR Scanner Modal */}

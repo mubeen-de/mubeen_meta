@@ -14,70 +14,92 @@ const ERROR_MESSAGES: Record<string, string> = {
   LOGIN_FAILED: "Login failed. Please verify credentials and try again.",
 };
 
-interface QuickRole {
+interface DepartmentWindow {
   key: string;
+  department: "WAITER" | "CHEF" | "CASHIER" | "ADMIN";
   label: string;
-  roleTitle: string;
+  subtitle: string;
   icon: string;
-  email: string;
-  password: string;
-  outletId: string;
   targetPath: string;
+  accent: string;
 }
 
-const QUICK_ROLES: QuickRole[] = [
+const DEPARTMENT_WINDOWS: DepartmentWindow[] = [
   {
-    key: "admin",
-    label: "ADMIN",
-    roleTitle: "Super Admin / Owner",
-    icon: "🛡️",
-    email: "admin@hotelkapila.com",
-    password: "password123",
-    outletId: "11111111-1111-1111-1111-111111111111",
-    targetPath: "/admin",
+    key: "waiter-1",
+    department: "WAITER",
+    label: "Waiter 1 (CP1)",
+    subtitle: "Floor Captain Terminal 1",
+    icon: "🍽️",
+    targetPath: "/waiter",
+    accent: "#4f46e5",
   },
   {
-    key: "cashier",
-    label: "CASHIER",
-    roleTitle: "Front Desk Cashier",
-    icon: "💳",
-    email: "cashier@hotelkapila.com",
-    password: "password123",
-    outletId: "11111111-1111-1111-1111-111111111111",
-    targetPath: "/",
+    key: "waiter-2",
+    department: "WAITER",
+    label: "Waiter 2 (CP2)",
+    subtitle: "Floor Captain Terminal 2",
+    icon: "🍽️",
+    targetPath: "/waiter",
+    accent: "#4f46e5",
+  },
+  {
+    key: "waiter-3",
+    department: "WAITER",
+    label: "Waiter 3 (CP3)",
+    subtitle: "Floor Captain Terminal 3",
+    icon: "🍽️",
+    targetPath: "/waiter",
+    accent: "#4f46e5",
+  },
+  {
+    key: "waiter-4",
+    department: "WAITER",
+    label: "Waiter 4 (CP4)",
+    subtitle: "Floor Captain Terminal 4",
+    icon: "🍽️",
+    targetPath: "/waiter",
+    accent: "#4f46e5",
   },
   {
     key: "chef",
-    label: "CHEF",
-    roleTitle: "Kitchen Display Staff",
+    department: "CHEF",
+    label: "Kitchen / Chef",
+    subtitle: "Kitchen Display (KDS)",
     icon: "👨‍🍳",
-    email: "chef@hotelkapila.com",
-    password: "chef1234",
-    outletId: "11111111-1111-1111-1111-111111111111",
     targetPath: "/kitchen",
+    accent: "#d97706",
   },
   {
-    key: "waiter",
-    label: "WAITER",
-    roleTitle: "Floor Staff",
-    icon: "🍽️",
-    email: "waiter@hotelkapila.com",
-    password: "1234",
-    outletId: "11111111-1111-1111-1111-111111111111",
-    targetPath: "/waiter",
+    key: "cashier",
+    department: "CASHIER",
+    label: "Cashier / Biller",
+    subtitle: "POS Billing & Settlement",
+    icon: "💳",
+    targetPath: "/",
+    accent: "#059669",
+  },
+  {
+    key: "admin",
+    department: "ADMIN",
+    label: "Admin / Manager",
+    subtitle: "Outlet Control & Reports",
+    icon: "🛡️",
+    targetPath: "/admin",
+    accent: "#dc2626",
   },
 ];
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("admin@hotelkapila.com");
-  const [password, setPassword] = useState("password123");
+  const [selectedWindow, setSelectedWindow] = useState<DepartmentWindow | null>(null);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [outletId, setOutletId] = useState("11111111-1111-1111-1111-111111111111");
   const [error, setError] = useState<string | null>(null);
   const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [activeRoleKey, setActiveRoleKey] = useState<string | null>(null);
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
   const [isForgotPasswordModalOpen, setIsForgotPasswordModalOpen] = useState(false);
 
@@ -86,6 +108,15 @@ export default function LoginPage() {
       setError("⚠️ Session transferred: Your account was logged in from another device. Please sign in again.");
     }
   }, [router.query.reason]);
+
+  const openDepartmentWindow = (win: DepartmentWindow) => {
+    setSelectedWindow(win);
+    setEmail("");
+    setPassword("");
+    setError(null);
+    setErrorDetail(null);
+    setNotice(null);
+  };
 
   const performLogin = async (eMail: string, pass: string, outId: string, targetPath = "/") => {
     setError(null);
@@ -98,17 +129,15 @@ export default function LoginPage() {
     if (result.ok === false) {
       const friendlyMsg = ERROR_MESSAGES[result.error] ?? ERROR_MESSAGES.LOGIN_FAILED;
       setError(friendlyMsg);
-      // Show raw error code for debugging if it doesn't match a known code
       if (!ERROR_MESSAGES[result.error]) {
         setErrorDetail(`Error code: ${result.error}`);
       }
       setNotice(null);
       setSubmitting(false);
-      setActiveRoleKey(null);
       return;
     }
 
-    setNotice("✓ Login successful! Redirecting to dashboard...");
+    setNotice("✓ Login successful! Redirecting...");
     setTimeout(() => {
       window.location.href = targetPath;
     }, 400);
@@ -116,157 +145,212 @@ export default function LoginPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await performLogin(email, password, outletId, "/");
-  };
-
-  const handleQuickAccess = async (role: QuickRole) => {
-    setActiveRoleKey(role.key);
-    setEmail(role.email);
-    setPassword(role.password);
-    setOutletId(role.outletId);
-    await performLogin(role.email, role.password, role.outletId, role.targetPath);
+    const target = selectedWindow?.targetPath || "/";
+    await performLogin(email.trim(), password, outletId.trim(), target);
   };
 
   return (
     <div className="login-app">
       <Head>
-        <title>KapMeta POS — Sign In</title>
-        <meta name="description" content="Sign in to the KapMeta POS console." />
+        <title>KapMeta POS — Department Sign In</title>
+        <meta name="description" content="Select your department and sign in to KapMeta POS." />
       </Head>
 
-      <div className="login-card">
-        {/* Brand Header */}
-        <div className="brand-header">
-          <h1 className="welcome-title">Welcome back!</h1>
-          <p className="welcome-subtitle">Access your unified enterprise gateway dashboard.</p>
-        </div>
-
-        {/* Live Notification Bar */}
-        {notice && (
-          <div className="notification-banner success">
-            <span className="notif-icon">✨</span>
-            <span>{notice}</span>
-          </div>
-        )}
-
-        {error && (
-          <div className="notification-banner error">
-            <span className="notif-icon">⚠️</span>
-            <span>{error}{errorDetail ? ` (${errorDetail})` : ""}</span>
-          </div>
-        )}
-
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="login-form">
-          <div className="field-group">
-            <label className="field-label" htmlFor="email">
-              Username / Email
-            </label>
-            <div className="input-wrapper">
-              <span className="input-icon">👤</span>
-              <input
-                id="email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="field-input"
-                placeholder="account@hotelkapila.com"
-                autoComplete="username"
-              />
+      <div className="login-card" style={{ maxWidth: selectedWindow ? "440px" : "680px" }}>
+        {!selectedWindow ? (
+          <>
+            <div className="brand-header">
+              <h1 className="welcome-title">Select Department</h1>
+              <p className="welcome-subtitle">Choose your department window to sign in with your own credentials.</p>
             </div>
-          </div>
 
-          <div className="field-group">
-            <div className="field-label-row">
-              <label className="field-label" htmlFor="password">
-                Password
-              </label>
+            {error && (
+              <div className="notification-banner error">
+                <span className="notif-icon">⚠️</span>
+                <span>{error}{errorDetail ? ` (${errorDetail})` : ""}</span>
+              </div>
+            )}
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
+              <div>
+                <div className="dept-group-title">🍽️ Waiter Terminals (4 Separate Logins)</div>
+                <div className="dept-grid-4">
+                  {DEPARTMENT_WINDOWS.filter((w) => w.department === "WAITER").map((win) => (
+                    <button
+                      key={win.key}
+                      type="button"
+                      className="dept-select-card"
+                      onClick={() => openDepartmentWindow(win)}
+                    >
+                      <span className="dept-card-icon">{win.icon}</span>
+                      <span className="dept-card-title">{win.label}</span>
+                      <span className="dept-card-sub">{win.subtitle}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="dept-group-title">🏢 Kitchen, Cashier &amp; Admin</div>
+                <div className="dept-grid-3">
+                  {DEPARTMENT_WINDOWS.filter((w) => w.department !== "WAITER").map((win) => (
+                    <button
+                      key={win.key}
+                      type="button"
+                      className="dept-select-card"
+                      onClick={() => openDepartmentWindow(win)}
+                    >
+                      <span className="dept-card-icon">{win.icon}</span>
+                      <span className="dept-card-title">{win.label}</span>
+                      <span className="dept-card-sub">{win.subtitle}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ marginTop: "20px", paddingTop: "14px", borderTop: "1px dashed var(--border)" }}>
               <button
                 type="button"
-                className="forgot-password"
-                onClick={() => setIsForgotPasswordModalOpen(true)}
+                className="fast-pin-btn"
+                onClick={() => setIsPinModalOpen(true)}
               >
-                Forgot Password?
+                <span style={{ fontSize: "1.1rem" }}>⚡</span>
+                <span>Fast Captain / Waiter Touch PIN Login</span>
               </button>
             </div>
-            <div className="input-wrapper">
-              <span className="input-icon">🔒</span>
-              <input
-                id="password"
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="field-input"
-                placeholder="••••••••"
-                autoComplete="current-password"
-              />
+          </>
+        ) : (
+          <>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px" }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedWindow(null);
+                  setEmail("");
+                  setPassword("");
+                  setError(null);
+                  setNotice(null);
+                }}
+                style={{
+                  background: "var(--bg-subtle)",
+                  border: "1px solid var(--border-strong)",
+                  color: "var(--text-primary)",
+                  borderRadius: "8px",
+                  padding: "6px 12px",
+                  fontSize: "0.78rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                ← Change Department
+              </button>
+              <span
+                style={{
+                  background: selectedWindow.accent,
+                  color: "#fff",
+                  borderRadius: "999px",
+                  padding: "4px 12px",
+                  fontSize: "0.72rem",
+                  fontWeight: 800,
+                }}
+              >
+                {selectedWindow.icon} {selectedWindow.label}
+              </span>
             </div>
-          </div>
 
-          <div className="field-group">
-            <label className="field-label" htmlFor="outletId">
-              Outlet ID
-            </label>
-            <div className="input-wrapper">
-              <span className="input-icon">🏢</span>
-              <input
-                id="outletId"
-                type="text"
-                required
-                value={outletId}
-                onChange={(e) => setOutletId(e.target.value)}
-                className="field-input"
-                placeholder="11111111-1111-1111-1111-111111111111"
-                autoComplete="off"
-              />
+            <div className="brand-header" style={{ marginBottom: "20px" }}>
+              <h1 className="welcome-title">{selectedWindow.label} Login</h1>
+              <p className="welcome-subtitle">{selectedWindow.subtitle} — Enter your User ID &amp; Password.</p>
             </div>
-          </div>
 
-          <button type="submit" className="submit-btn" disabled={submitting}>
-            {submitting ? "Signing in..." : "Sign In →"}
-          </button>
-        </form>
+            {notice && (
+              <div className="notification-banner success">
+                <span className="notif-icon">✨</span>
+                <span>{notice}</span>
+              </div>
+            )}
 
-        {/* Quick Access Section */}
-        <div className="quick-access-section">
-          <div className="quick-access-divider">
-            <span>QUICK ACCESS</span>
-          </div>
+            {error && (
+              <div className="notification-banner error">
+                <span className="notif-icon">⚠️</span>
+                <span>{error}{errorDetail ? ` (${errorDetail})` : ""}</span>
+              </div>
+            )}
 
-          <div className="quick-access-buttons">
-            {QUICK_ROLES.map((role) => {
-              const isActive = activeRoleKey === role.key;
-              return (
-                <button
-                  key={role.key}
-                  type="button"
-                  className={`quick-access-btn ${isActive ? "active" : ""}`}
-                  disabled={submitting}
-                  onClick={() => handleQuickAccess(role)}
-                  title={`Sign in directly as ${role.roleTitle}`}
-                >
-                  <div className="icon-circle">
-                    {isActive ? "⏳" : role.icon}
-                  </div>
-                  <span className="role-label">{role.label}</span>
-                </button>
-              );
-            })}
-          </div>
+            <form onSubmit={handleSubmit} className="login-form" autoComplete="off">
+              <div className="field-group">
+                <label className="field-label" htmlFor="email">
+                  User ID / Email
+                </label>
+                <div className="input-wrapper">
+                  <span className="input-icon">👤</span>
+                  <input
+                    id="email"
+                    type="text"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="field-input"
+                    placeholder="Enter User ID or Email"
+                    autoComplete="off"
+                  />
+                </div>
+              </div>
 
-          <div style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px dashed var(--border)" }}>
-            <button
-              type="button"
-              className="fast-pin-btn"
-              onClick={() => setIsPinModalOpen(true)}
-            >
-              <span style={{ fontSize: "1.1rem" }}>⚡</span>
-              <span>Fast Captain / Waiter Touch PIN Login</span>
-            </button>
-          </div>
-        </div>
+              <div className="field-group">
+                <div className="field-label-row">
+                  <label className="field-label" htmlFor="password">
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    className="forgot-password"
+                    onClick={() => setIsForgotPasswordModalOpen(true)}
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
+                <div className="input-wrapper">
+                  <span className="input-icon">🔒</span>
+                  <input
+                    id="password"
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="field-input"
+                    placeholder="Enter Password"
+                    autoComplete="new-password"
+                  />
+                </div>
+              </div>
+
+              <div className="field-group">
+                <label className="field-label" htmlFor="outletId">
+                  Outlet ID
+                </label>
+                <div className="input-wrapper">
+                  <span className="input-icon">🏢</span>
+                  <input
+                    id="outletId"
+                    type="text"
+                    required
+                    value={outletId}
+                    onChange={(e) => setOutletId(e.target.value)}
+                    className="field-input"
+                    placeholder="Outlet UUID"
+                    autoComplete="off"
+                  />
+                </div>
+              </div>
+
+              <button type="submit" className="submit-btn" disabled={submitting}>
+                {submitting ? "Signing in..." : `Sign In to ${selectedWindow.label} →`}
+              </button>
+            </form>
+          </>
+        )}
       </div>
 
       <CaptainPinLoginModal
@@ -310,6 +394,69 @@ export default function LoginPage() {
           border-radius: 24px;
           padding: 40px 36px;
           box-shadow: var(--shadow-modal);
+        }
+
+        .dept-group-title {
+          font-size: 0.78rem;
+          font-weight: 800;
+          text-transform: uppercase;
+          letter-spacing: 0.06em;
+          color: var(--text-secondary);
+          margin-bottom: 10px;
+        }
+
+        .dept-grid-4 {
+          display: grid;
+          grid-template-columns: repeat(2, 1fr);
+          gap: 10px;
+        }
+
+        .dept-grid-3 {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 10px;
+        }
+
+        @media (max-width: 600px) {
+          .dept-grid-3 {
+            grid-template-columns: 1fr;
+          }
+        }
+
+        .dept-select-card {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 4px;
+          padding: 14px 16px;
+          background: var(--bg-subtle);
+          border: 1.5px solid var(--border-strong);
+          border-radius: 14px;
+          color: var(--text-primary);
+          cursor: pointer;
+          text-align: left;
+          transition: all 0.15s ease;
+        }
+
+        .dept-select-card:hover {
+          border-color: #4f46e5;
+          background: rgba(79, 70, 229, 0.12);
+          transform: translateY(-1px);
+        }
+
+        .dept-card-icon {
+          font-size: 1.4rem;
+        }
+
+        .dept-card-title {
+          font-size: 0.92rem;
+          font-weight: 800;
+          color: var(--text-primary);
+        }
+
+        .dept-card-sub {
+          font-size: 0.72rem;
+          color: var(--text-secondary);
         }
 
         .brand-header {

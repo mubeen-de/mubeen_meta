@@ -10,6 +10,7 @@ import { setupWebSockets } from './websockets';
 import { prisma } from './prisma';
 import { startOutboxProcessor } from './orchestration/outbox-processor';
 import { startAvailabilityScheduler } from './orchestration/item-availability-scheduler';
+import { startDailyEodScheduler } from './orchestration/daily-eod-scheduler';
 
 const app = createApp();
 
@@ -32,6 +33,7 @@ server.on("error", (err: NodeJS.ErrnoException) => {
 server.listen(port, () => {
   startOutboxProcessor(prisma);
   startAvailabilityScheduler(prisma);
+  startDailyEodScheduler(prisma);
   // eslint-disable-next-line no-console
   console.log(`Kapmeta API listening on port ${port}`);
 });

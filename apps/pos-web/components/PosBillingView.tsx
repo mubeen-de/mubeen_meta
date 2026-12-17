@@ -1659,11 +1659,11 @@ export default function PosBillingView({
       return;
     }
     const isBillOnlyMode =
-      (orderMode === "DINE_IN" || orderMode === "PICKUP") &&
+      orderMode === "DINE_IN" &&
       !options?.autoPrintAndClose &&
       !Array.isArray(overridePayments);
 
-    if (!isBillOnlyMode && isPaymentBlocked) {
+    if (!isBillOnlyMode && orderMode !== "PICKUP" && isPaymentBlocked) {
       alert("⚠️ Cannot take bill amount: Order has active items in kitchen (KOT).\n\nCustomer cannot pay until all food items have been served to the table.");
       return;
     }
@@ -1791,9 +1791,9 @@ export default function PosBillingView({
           }
         }
       } else if (isBillOnlyMode) {
-        // Dine-In / Pick Up Print & E-Bill without existing active order: save as KOT order (do NOT settle or clear items)
+        // Dine-In Print & E-Bill without existing active order: save as KOT order (do NOT settle or clear items)
         const resolvedOrderMode =
-          orderMode === "PICKUP" || !tableNumber || tableNumber === "Direct" || tableNumber === "Select Table" || !selectedTableId
+          !tableNumber || tableNumber === "Direct" || tableNumber === "Select Table" || !selectedTableId
             ? "PICKUP"
             : "DINE_IN";
         const payload = {
@@ -1889,12 +1889,12 @@ export default function PosBillingView({
         orderNumber,
         statusHeader: isBillOnlyMode ? "BILL" : "PAID",
         isProvisionalBill: isBillOnlyMode,
-        showPrintDialog: isBillOnlyMode,
+        showPrintDialog: isBillOnlyMode || orderMode === "PICKUP",
         target: (
-          isBillOnlyMode && orderMode === "DINE_IN"
-            ? "DINEIN_BILL"
-            : isBillOnlyMode && orderMode === "PICKUP"
+          orderMode === "PICKUP"
             ? "PICKUP_BILL"
+            : isBillOnlyMode && orderMode === "DINE_IN"
+            ? "DINEIN_BILL"
             : "DEFAULT"
         ) as "DEFAULT" | "PICKUP_BILL" | "DINEIN_BILL",
         tableNumber,
@@ -1932,9 +1932,9 @@ export default function PosBillingView({
       };
 
       if (isBillOnlyMode) {
-        // Dine-In & Pick Up Print & E-Bill: print to RP 3220 star and keep all items open until ✓ Settle is pressed
+        // Dine-In Print & E-Bill: print to RP 3220 star and keep all items open until ✓ Settle is pressed
         setCart([]);
-        if (orderMode === "PICKUP" || orderMode === "DINE_IN") {
+        if (orderMode === "DINE_IN") {
           printThermalBill(billPayload, receiptFontSize);
         } else {
           setReceiptModal(billPayload);
@@ -1948,9 +1948,9 @@ export default function PosBillingView({
         return;
       }
 
-      if (options?.autoPrintAndClose) {
+      if (orderMode === "PICKUP") {
         printThermalBill(billPayload, receiptFontSize);
-      } else {
+      } else if (!options?.autoPrintAndClose) {
         setReceiptModal(billPayload);
       }
 
@@ -1981,7 +1981,7 @@ export default function PosBillingView({
       }
 
       await loadMenu();
-      if (options?.autoPrintAndClose && onBackToTables) {
+      if ((options?.autoPrintAndClose || orderMode === "PICKUP") && onBackToTables) {
         onBackToTables();
       }
     } catch (err: any) {
@@ -3256,7 +3256,7 @@ export default function PosBillingView({
                 disabled={processingOrder || (cart.length === 0 && runningItems.length === 0) || (orderMode !== "DINE_IN" && orderMode !== "PICKUP" && isPaymentBlocked)}
                 title={
                   orderMode === "PICKUP"
-                    ? "Print Pick Up Bill on RP 3220 star (keeps items open until Settle is pressed)"
+                    ? "Print Pick Up Bill on RP 3220 star, settle order, and return to floor"
                     : orderMode === "DINE_IN"
                     ? "Print Guest Bill (keeps table & items open until Settle is pressed)"
                     : isPaymentBlocked
@@ -3268,29 +3268,33 @@ export default function PosBillingView({
                   ? "Printing..."
                   : orderMode !== "DINE_IN" && orderMode !== "PICKUP" && isPaymentBlocked
                   ? "🔒 In KOT (Pay Blocked)"
+                  : orderMode === "PICKUP"
+                  ? "Print & Settle"
                   : "Print & E-Bill"}
               </button>
 
-              <button
-                type="button"
-                onClick={() => handlePrintAndEBill(undefined, { autoPrintAndClose: true })}
-                disabled={processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked || String(activeOrder?.status || "").toUpperCase() === "COMPLETED"}
-                title={String(activeOrder?.status || "").toUpperCase() === "COMPLETED" ? "Order is already settled" : "Settle payment, print bill, and close order"}
-                style={{
-                  background: isPaymentBlocked || String(activeOrder?.status || "").toUpperCase() === "COMPLETED" ? "#94a3b8" : "#16a34a",
-                  color: "#ffffff",
-                  border: "none",
-                  borderRadius: "6px",
-                  padding: "10px 8px",
-                  fontWeight: 800,
-                  fontSize: "0.8rem",
-                  cursor: (processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked || String(activeOrder?.status || "").toUpperCase() === "COMPLETED") ? "not-allowed" : "pointer",
-                  opacity: (processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked || String(activeOrder?.status || "").toUpperCase() === "COMPLETED") ? 0.5 : 1,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {String(activeOrder?.status || "").toUpperCase() === "COMPLETED" ? "✓ Settled" : "✓ Settle"}
-              </button>
+              {orderMode !== "PICKUP" && (
+                <button
+                  type="button"
+                  onClick={() => handlePrintAndEBill(undefined, { autoPrintAndClose: true })}
+                  disabled={processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked || String(activeOrder?.status || "").toUpperCase() === "COMPLETED"}
+                  title={String(activeOrder?.status || "").toUpperCase() === "COMPLETED" ? "Order is already settled" : "Settle payment and close order"}
+                  style={{
+                    background: isPaymentBlocked || String(activeOrder?.status || "").toUpperCase() === "COMPLETED" ? "#94a3b8" : "#16a34a",
+                    color: "#ffffff",
+                    border: "none",
+                    borderRadius: "6px",
+                    padding: "10px 8px",
+                    fontWeight: 800,
+                    fontSize: "0.8rem",
+                    cursor: (processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked || String(activeOrder?.status || "").toUpperCase() === "COMPLETED") ? "not-allowed" : "pointer",
+                    opacity: (processingOrder || (cart.length === 0 && runningItems.length === 0) || isPaymentBlocked || String(activeOrder?.status || "").toUpperCase() === "COMPLETED") ? 0.5 : 1,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {String(activeOrder?.status || "").toUpperCase() === "COMPLETED" ? "✓ Settled" : "✓ Settle"}
+                </button>
+              )}
 
               <button
                 type="button"
@@ -3924,7 +3928,7 @@ export default function PosBillingView({
                     cursor: canSettlePartial ? "pointer" : "not-allowed",
                   }}
                 >
-                  {processingOrder ? "Settling..." : "✓ Settle, Print & Close"}
+                  {processingOrder ? "Settling..." : "✓ Settle & Close"}
                 </button>
               </div>
             </div>

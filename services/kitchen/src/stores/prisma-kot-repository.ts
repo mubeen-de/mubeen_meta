@@ -58,10 +58,15 @@ export class PrismaKotRepository implements KotRepository {
   }
 
   async nextTicketNumbers(outletId: string, count: number): Promise<string[]> {
-    const todayStart = new Date();
-    todayStart.setHours(0, 0, 0, 0);
+    // Business day rolls over at 3:00 AM local time
+    const now = new Date();
+    const businessDayStart = new Date(now);
+    businessDayStart.setHours(3, 0, 0, 0);
+    if (now.getTime() < businessDayStart.getTime()) {
+      businessDayStart.setDate(businessDayStart.getDate() - 1);
+    }
     const existing = await this.prisma.kOTTicket.findMany({
-      where: { outletId, createdAt: { gte: todayStart } },
+      where: { outletId, createdAt: { gte: businessDayStart } },
       select: { ticketNumber: true },
     });
     let maxSeq = 0;

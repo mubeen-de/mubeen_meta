@@ -150,7 +150,7 @@ export default function KapMetaKotView({
     if (!t || t === "all") return "all";
     if (t.includes("chin")) return "chinese";
     if (t.includes("cafe") || t.includes("contin")) return "cafe";
-    if (t.includes("ind") || t.includes("tand")) return "indian";
+    if (t.includes("dosa") || t.includes("ind") || t.includes("tand")) return "indian";
     if (t.includes("south") || t.includes("pant")) return "south";
     return t;
   };
@@ -209,11 +209,11 @@ export default function KapMetaKotView({
     onFullscreenChange?.(next);
     try {
       if (next && !document.fullscreenElement) {
-        document.documentElement.requestFullscreen?.().catch(() => {});
+        document.documentElement.requestFullscreen?.().catch(() => { });
       } else if (!next && document.fullscreenElement) {
-        document.exitFullscreen?.().catch(() => {});
+        document.exitFullscreen?.().catch(() => { });
       }
-    } catch {}
+    } catch { }
   };
 
   const openCategoryTvModal = async () => {
@@ -432,7 +432,7 @@ export default function KapMetaKotView({
   };
 
   const handlePrintKot = (card: KotCardData) => {
-    authedFetch(`/kitchen/kot/${card.id}/print`, { method: "POST" }).catch(() => {});
+    authedFetch(`/kitchen/kot/${card.id}/print`, { method: "POST" }).catch(() => { });
 
     printThermalKot({
       ticketNumber: card.kotNo,
@@ -550,313 +550,313 @@ export default function KapMetaKotView({
       {/* Top Subheader, TV Screens Bar, Kiosk Banner & Filter Bar (hidden in TV Fullscreen) */}
       {!isFullscreen && (
         <>
-      {/* Top Subheader: Tabs on Left, Switcher & Back on Right */}
-      <div className="kot-top-navigation-bar">
-        <div className="nav-tabs-left">
-          {/* Unified Page Heading */}
-          <h1 className="kot-page-title">KOT</h1>
+          {/* Top Subheader: Tabs on Left, Switcher & Back on Right */}
+          <div className="kot-top-navigation-bar">
+            <div className="nav-tabs-left">
+              {/* Unified Page Heading */}
+              <h1 className="kot-page-title">KOT</h1>
 
-          <div className="nav-tabs-group" role="tablist">
-            <button
-              type="button"
-              className={`view-tab-btn ${activeTab === "ORDER_VIEW" ? "is-active" : ""}`}
-              onClick={() => {
-                setActiveTab("ORDER_VIEW");
-                router.push("/orders");
-              }}
-              title="Open Orders Register"
-            >
-              <span className="tab-icon">📋</span>
-              <span className="tab-label">Order View</span>
-            </button>
+              <div className="nav-tabs-group" role="tablist">
+                <button
+                  type="button"
+                  className={`view-tab-btn ${activeTab === "ORDER_VIEW" ? "is-active" : ""}`}
+                  onClick={() => {
+                    setActiveTab("ORDER_VIEW");
+                    router.push("/orders");
+                  }}
+                  title="Open Orders Register"
+                >
+                  <span className="tab-icon">📋</span>
+                  <span className="tab-label">Order View</span>
+                </button>
 
-            <button
-              type="button"
-              className={`view-tab-btn ${activeTab === "KOT_VIEW" ? "is-active kot-active" : ""}`}
-              onClick={() => setActiveTab("KOT_VIEW")}
-              title="Open Live KOT Board"
-            >
-              <span className="tab-icon kot-icon">🧾</span>
-              <span className="tab-label">Kot View</span>
-            </button>
+                <button
+                  type="button"
+                  className={`view-tab-btn ${activeTab === "KOT_VIEW" ? "is-active kot-active" : ""}`}
+                  onClick={() => setActiveTab("KOT_VIEW")}
+                  title="Open Live KOT Board"
+                >
+                  <span className="tab-icon kot-icon">🧾</span>
+                  <span className="tab-label">Kot View</span>
+                </button>
 
-            {/* Historical KOT report table - /kitchen?view=list */}
-            <button
-              type="button"
-              className="view-tab-btn"
-              onClick={() => {
-                if (onOpenKotList) onOpenKotList();
-                else router.push("/kitchen?view=list");
-              }}
-              title="Open the KOT history report"
-            >
-              <span className="tab-icon">📑</span>
-              <span className="tab-label">Kot List</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="nav-controls-right">
-          {/* Audio Alert Toggle & Speaker Unlock */}
-          <button
-            type="button"
-            onClick={() => {
-              const next = !soundEnabled;
-              setSoundEnabled(next);
-              posAudio.setEnabled(next);
-              if (next) {
-                posAudio.unlockAudio();
-                posAudio.playNewKotAlert();
-                setToastMessage("🔔 Kitchen KOT Sound Alerts Enabled!");
-                setTimeout(() => setToastMessage(null), 2500);
-              }
-            }}
-            style={{
-              background: soundEnabled ? "#dcfce7" : "#f1f5f9",
-              color: soundEnabled ? "#166534" : "#64748b",
-              border: soundEnabled ? "1px solid #86efac" : "1px solid #cbd5e1",
-              borderRadius: "6px",
-              padding: "4px 10px",
-              fontSize: "11px",
-              fontWeight: 700,
-              cursor: "pointer",
-            }}
-            title="Toggle & test audio alert when new orders arrive in KOT"
-          >
-            {soundEnabled ? "🔔 Sound ON" : "🔕 Sound OFF"}
-          </button>
-
-          {/* New View | Old View Segmented Switcher */}
-          <div className="view-mode-segmented-pill">
-            <button
-              type="button"
-              className={`segmented-opt ${viewStyle === "NEW" ? "is-selected blue-highlight" : ""}`}
-              onClick={() => handleViewStyleChange("NEW")}
-              title="Modern Kitchen Display System (KDS) View with batch summary and digital checklist"
-            >
-              New View
-            </button>
-            <button
-              type="button"
-              className={`segmented-opt ${viewStyle === "OLD" ? "is-selected blue-highlight" : ""}`}
-              onClick={() => handleViewStyleChange("OLD")}
-              title="Classic PetPooja Physical Slip / Ticket View"
-            >
-              Old View
-            </button>
-          </div>
-
-          {/* Back Button */}
-          <button
-            type="button"
-            className="btn-back-nav"
-            onClick={handleBack}
-            title="Return to Main POS Register"
-          >
-            &lt; Back
-          </button>
-        </div>
-      </div>
-
-      {/* Kitchen TV Screens / Category Switcher & Routing Option */}
-      <div className="kitchen-department-screens-bar">
-        <div className="dept-tabs-left">
-          <span className="dept-bar-label">📺 TV SCREENS / CATEGORIES:</span>
-          {KITCHEN_DEPARTMENTS.map((dept) => {
-            const isSelected =
-              dept.id === "all"
-                ? activeStationKeys.includes("all")
-                : activeStationKeys.includes(dept.id);
-            return (
-              <button
-                key={dept.id}
-                type="button"
-                className={`dept-screen-tab ${isSelected ? "is-active-dept" : ""}`}
-                onClick={() => handleSelectDepartment(dept.id)}
-                title={`Switch this screen to ${dept.name} (${dept.tvLabel})`}
-              >
-                <span className="dept-icon">{dept.icon}</span>
-                <span className="dept-tab-name">{dept.tvLabel}</span>
-              </button>
-            );
-          })}
-        </div>
-        <div className="dept-controls-right">
-          <button
-            type="button"
-            className="tv-launcher-btn"
-            onClick={openCategoryTvModal}
-            style={{ background: "#0369a1", borderColor: "#0284c7" }}
-            title="Change category / TV routing if any TV screen is not working"
-          >
-            🔀 Change Category TV
-          </button>
-          <button
-            type="button"
-            className="kiosk-fullscreen-btn"
-            onClick={toggleFullscreen}
-            title="Toggle TV Fullscreen Kiosk Mode"
-          >
-            ⛶ TV Fullscreen
-          </button>
-        </div>
-      </div>
-
-      {/* Station Kiosk Banner when locked to specific department TV screen(s) */}
-      {!activeStationKeys.includes("all") && (
-        <div className="station-kiosk-banner">
-          <span className="kiosk-pulse-badge">🔴 LIVE TV SCREEN</span>
-          <span className="kiosk-dept-name">
-            {activeStationKeys
-              .map((k) => {
-                const d = KITCHEN_DEPARTMENTS.find((item) => item.id === k);
-                return d ? `${d.icon} ${d.tvLabel}` : k;
-              })
-              .join(" + ")}
-          </span>
-          <span className="kiosk-hint">• Showing orders for selected category screen(s)</span>
-          <button
-            type="button"
-            className="kiosk-reset-btn"
-            onClick={() => handleSelectDepartment("all")}
-            title="Return to Master Kitchen Screen"
-          >
-            View All Stations
-          </button>
-        </div>
-      )}
-
-      {/* Filter, Status Legend & Quick MFR Bar */}
-      <div className="kot-filter-legend-bar">
-        {/* Left Filter Pill */}
-        <div className="filter-dropdown-wrap">
-          <button
-            type="button"
-            className="search-filter-pill-btn"
-            onClick={() => setShowFilterDropdown((p) => !p)}
-          >
-            <span className="search-icon">🔍</span>
-            <span className="filter-text">
-              {channelFilter === "ALL" ? "Search" : `Filter: ${channelFilter}`}
-            </span>
-            <span className="dropdown-caret">⌄</span>
-          </button>
-
-          {showFilterDropdown && (
-            <div className="filter-dropdown-menu">
-              <div
-                className="dropdown-item"
-                onClick={() => {
-                  setChannelFilter("ALL");
-                  setShowFilterDropdown(false);
-                }}
-              >
-                All Orders ({tickets.length})
-              </div>
-              <div
-                className="dropdown-item"
-                onClick={() => {
-                  setChannelFilter("PICK_UP");
-                  setShowFilterDropdown(false);
-                }}
-              >
-                🔵 Pick Up ({tickets.filter((t) => t.orderType === "PICK_UP").length})
-              </div>
-              <div
-                className="dropdown-item"
-                onClick={() => {
-                  setChannelFilter("DELIVERY");
-                  setShowFilterDropdown(false);
-                }}
-              >
-                🟢 Delivery ({tickets.filter((t) => t.orderType === "DELIVERY").length})
-              </div>
-              <div
-                className="dropdown-item"
-                onClick={() => {
-                  setChannelFilter("DINE_IN");
-                  setShowFilterDropdown(false);
-                }}
-              >
-                🟡 Dine In ({tickets.filter((t) => t.orderType === "DINE_IN").length})
-              </div>
-              <div
-                className="dropdown-item"
-                onClick={() => {
-                  setChannelFilter("SWIGGY");
-                  setShowFilterDropdown(false);
-                }}
-              >
-                🔴 Swiggy ({tickets.filter((t) => t.orderType === "SWIGGY").length})
-              </div>
-              <div
-                className="dropdown-item"
-                onClick={() => {
-                  setChannelFilter("ZOMATO");
-                  setShowFilterDropdown(false);
-                }}
-              >
-                🍷 Zomato ({tickets.filter((t) => t.orderType === "ZOMATO").length})
+                {/* Historical KOT report table - /kitchen?view=list */}
+                <button
+                  type="button"
+                  className="view-tab-btn"
+                  onClick={() => {
+                    if (onOpenKotList) onOpenKotList();
+                    else router.push("/kitchen?view=list");
+                  }}
+                  title="Open the KOT history report"
+                >
+                  <span className="tab-icon">📑</span>
+                  <span className="tab-label">Kot List</span>
+                </button>
               </div>
             </div>
+
+            <div className="nav-controls-right">
+              {/* Audio Alert Toggle & Speaker Unlock */}
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !soundEnabled;
+                  setSoundEnabled(next);
+                  posAudio.setEnabled(next);
+                  if (next) {
+                    posAudio.unlockAudio();
+                    posAudio.playNewKotAlert();
+                    setToastMessage("🔔 Kitchen KOT Sound Alerts Enabled!");
+                    setTimeout(() => setToastMessage(null), 2500);
+                  }
+                }}
+                style={{
+                  background: soundEnabled ? "#dcfce7" : "#f1f5f9",
+                  color: soundEnabled ? "#166534" : "#64748b",
+                  border: soundEnabled ? "1px solid #86efac" : "1px solid #cbd5e1",
+                  borderRadius: "6px",
+                  padding: "4px 10px",
+                  fontSize: "11px",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+                title="Toggle & test audio alert when new orders arrive in KOT"
+              >
+                {soundEnabled ? "🔔 Sound ON" : "🔕 Sound OFF"}
+              </button>
+
+              {/* New View | Old View Segmented Switcher */}
+              <div className="view-mode-segmented-pill">
+                <button
+                  type="button"
+                  className={`segmented-opt ${viewStyle === "NEW" ? "is-selected blue-highlight" : ""}`}
+                  onClick={() => handleViewStyleChange("NEW")}
+                  title="Modern Kitchen Display System (KDS) View with batch summary and digital checklist"
+                >
+                  New View
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-opt ${viewStyle === "OLD" ? "is-selected blue-highlight" : ""}`}
+                  onClick={() => handleViewStyleChange("OLD")}
+                  title="Classic PetPooja Physical Slip / Ticket View"
+                >
+                  Old View
+                </button>
+              </div>
+
+              {/* Back Button */}
+              <button
+                type="button"
+                className="btn-back-nav"
+                onClick={handleBack}
+                title="Return to Main POS Register"
+              >
+                &lt; Back
+              </button>
+            </div>
+          </div>
+
+          {/* Kitchen TV Screens / Category Switcher & Routing Option */}
+          <div className="kitchen-department-screens-bar">
+            <div className="dept-tabs-left">
+              <span className="dept-bar-label">📺 TV SCREENS / CATEGORIES:</span>
+              {KITCHEN_DEPARTMENTS.map((dept) => {
+                const isSelected =
+                  dept.id === "all"
+                    ? activeStationKeys.includes("all")
+                    : activeStationKeys.includes(dept.id);
+                return (
+                  <button
+                    key={dept.id}
+                    type="button"
+                    className={`dept-screen-tab ${isSelected ? "is-active-dept" : ""}`}
+                    onClick={() => handleSelectDepartment(dept.id)}
+                    title={`Switch this screen to ${dept.name} (${dept.tvLabel})`}
+                  >
+                    <span className="dept-icon">{dept.icon}</span>
+                    <span className="dept-tab-name">{dept.tvLabel}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="dept-controls-right">
+              <button
+                type="button"
+                className="tv-launcher-btn"
+                onClick={openCategoryTvModal}
+                style={{ background: "#0369a1", borderColor: "#0284c7" }}
+                title="Change category / TV routing if any TV screen is not working"
+              >
+                🔀 Change Category TV
+              </button>
+              <button
+                type="button"
+                className="kiosk-fullscreen-btn"
+                onClick={toggleFullscreen}
+                title="Toggle TV Fullscreen Kiosk Mode"
+              >
+                ⛶ TV Fullscreen
+              </button>
+            </div>
+          </div>
+
+          {/* Station Kiosk Banner when locked to specific department TV screen(s) */}
+          {!activeStationKeys.includes("all") && (
+            <div className="station-kiosk-banner">
+              <span className="kiosk-pulse-badge">🔴 LIVE TV SCREEN</span>
+              <span className="kiosk-dept-name">
+                {activeStationKeys
+                  .map((k) => {
+                    const d = KITCHEN_DEPARTMENTS.find((item) => item.id === k);
+                    return d ? `${d.icon} ${d.tvLabel}` : k;
+                  })
+                  .join(" + ")}
+              </span>
+              <span className="kiosk-hint">• Showing orders for selected category screen(s)</span>
+              <button
+                type="button"
+                className="kiosk-reset-btn"
+                onClick={() => handleSelectDepartment("all")}
+                title="Return to Master Kitchen Screen"
+              >
+                View All Stations
+              </button>
+            </div>
           )}
-        </div>
 
-        {/* Center/Right Status Indicators Legend */}
-        <div className="status-indicators-legend-row">
-          <div className="legend-item">
-            <span className="legend-dot dot-delivery" />
-            <span className="legend-label">Delivery</span>
+          {/* Filter, Status Legend & Quick MFR Bar */}
+          <div className="kot-filter-legend-bar">
+            {/* Left Filter Pill */}
+            <div className="filter-dropdown-wrap">
+              <button
+                type="button"
+                className="search-filter-pill-btn"
+                onClick={() => setShowFilterDropdown((p) => !p)}
+              >
+                <span className="search-icon">🔍</span>
+                <span className="filter-text">
+                  {channelFilter === "ALL" ? "Search" : `Filter: ${channelFilter}`}
+                </span>
+                <span className="dropdown-caret">⌄</span>
+              </button>
+
+              {showFilterDropdown && (
+                <div className="filter-dropdown-menu">
+                  <div
+                    className="dropdown-item"
+                    onClick={() => {
+                      setChannelFilter("ALL");
+                      setShowFilterDropdown(false);
+                    }}
+                  >
+                    All Orders ({tickets.length})
+                  </div>
+                  <div
+                    className="dropdown-item"
+                    onClick={() => {
+                      setChannelFilter("PICK_UP");
+                      setShowFilterDropdown(false);
+                    }}
+                  >
+                    🔵 Pick Up ({tickets.filter((t) => t.orderType === "PICK_UP").length})
+                  </div>
+                  <div
+                    className="dropdown-item"
+                    onClick={() => {
+                      setChannelFilter("DELIVERY");
+                      setShowFilterDropdown(false);
+                    }}
+                  >
+                    🟢 Delivery ({tickets.filter((t) => t.orderType === "DELIVERY").length})
+                  </div>
+                  <div
+                    className="dropdown-item"
+                    onClick={() => {
+                      setChannelFilter("DINE_IN");
+                      setShowFilterDropdown(false);
+                    }}
+                  >
+                    🟡 Dine In ({tickets.filter((t) => t.orderType === "DINE_IN").length})
+                  </div>
+                  <div
+                    className="dropdown-item"
+                    onClick={() => {
+                      setChannelFilter("SWIGGY");
+                      setShowFilterDropdown(false);
+                    }}
+                  >
+                    🔴 Swiggy ({tickets.filter((t) => t.orderType === "SWIGGY").length})
+                  </div>
+                  <div
+                    className="dropdown-item"
+                    onClick={() => {
+                      setChannelFilter("ZOMATO");
+                      setShowFilterDropdown(false);
+                    }}
+                  >
+                    🍷 Zomato ({tickets.filter((t) => t.orderType === "ZOMATO").length})
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Center/Right Status Indicators Legend */}
+            <div className="status-indicators-legend-row">
+              <div className="legend-item">
+                <span className="legend-dot dot-delivery" />
+                <span className="legend-label">Delivery</span>
+              </div>
+
+              <div className="legend-item">
+                <span className="legend-dot dot-limit-exceed" />
+                <span className="legend-label">Limit Exceed</span>
+              </div>
+
+              <div className="legend-item">
+                <span className="legend-dot dot-swiggy" />
+                <span className="legend-label">Swiggy</span>
+              </div>
+
+              <div className="legend-item">
+                <span className="legend-dot dot-zomato" />
+                <span className="legend-label">Zomato</span>
+              </div>
+
+              <div className="legend-item">
+                <span className="legend-dot dot-dine-in" />
+                <span className="legend-label">Dine In</span>
+              </div>
+
+              <div className="legend-item">
+                <span className="legend-dot dot-pickup" />
+                <span className="legend-label">Pick Up</span>
+              </div>
+            </div>
+
+            {/* Far Right Quick Search & MFR Button */}
+            <div className="quick-mfr-input-group">
+              <input
+                type="text"
+                className="kot-search-input-field"
+                placeholder="Enter kot/Order no."
+                value={quickSearchText}
+                onChange={(e) => setQuickSearchText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleQuickMfr();
+                }}
+              />
+              <button
+                type="button"
+                className="btn-mfr-red"
+                onClick={handleQuickMfr}
+                title="Mark Food Ready"
+              >
+                MFR
+              </button>
+            </div>
           </div>
-
-          <div className="legend-item">
-            <span className="legend-dot dot-limit-exceed" />
-            <span className="legend-label">Limit Exceed</span>
-          </div>
-
-          <div className="legend-item">
-            <span className="legend-dot dot-swiggy" />
-            <span className="legend-label">Swiggy</span>
-          </div>
-
-          <div className="legend-item">
-            <span className="legend-dot dot-zomato" />
-            <span className="legend-label">Zomato</span>
-          </div>
-
-          <div className="legend-item">
-            <span className="legend-dot dot-dine-in" />
-            <span className="legend-label">Dine In</span>
-          </div>
-
-          <div className="legend-item">
-            <span className="legend-dot dot-pickup" />
-            <span className="legend-label">Pick Up</span>
-          </div>
-        </div>
-
-        {/* Far Right Quick Search & MFR Button */}
-        <div className="quick-mfr-input-group">
-          <input
-            type="text"
-            className="kot-search-input-field"
-            placeholder="Enter kot/Order no."
-            value={quickSearchText}
-            onChange={(e) => setQuickSearchText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") handleQuickMfr();
-            }}
-          />
-          <button
-            type="button"
-            className="btn-mfr-red"
-            onClick={handleQuickMfr}
-            title="Mark Food Ready"
-          >
-            MFR
-          </button>
-        </div>
-      </div>
         </>
       )}
 
@@ -931,503 +931,489 @@ export default function KapMetaKotView({
               </button>
             )}
           </div>
-        ) : viewStyle === "NEW" ? (
-          <div className="modern-kds-wrapper">
-            {/* Live Batch Cooking Preparation Summary Bar across active tickets */}
+        ) : (
+          <div className="kds-content-split">
+            {/* Left Sidebar: Live Batch Cooking Tally */}
             {batchPrepSummary.length > 0 && (
-              <div className="modern-kds-summary-bar">
-                <div className="summary-title-pill">
+              <aside className="kds-batch-right-panel">
+                <div className="kds-batch-right-header">
                   <span className="flame-icon">🔥</span>
-                  <span className="summary-title-text">Batch Cooking Tally</span>
+                  <span>Batch Cooking Tally</span>
                 </div>
-                <div className="summary-items-list">
+                <div className="kds-batch-right-list">
                   {batchPrepSummary.map(([itemName, totalQty]) => (
-                    <div key={itemName} className="summary-item-badge">
+                    <div key={itemName} className="kds-batch-right-row">
                       <span className="summary-item-name">{itemName}</span>
                       <span className="summary-item-qty">×{totalQty}</span>
                     </div>
                   ))}
                 </div>
-              </div>
+              </aside>
             )}
 
-            {/* Modern Digital KDS Cards */}
-            <div className="kot-4col-grid">
-              {filteredTickets.map((card) => {
-                const currentElapsed = elapsedMap[card.id] || card.initialElapsedSeconds;
-                const formattedTime = formatTimer(currentElapsed);
-                const isExceeded = currentElapsed >= 1200; // > 20 mins
-                const isWarning = currentElapsed >= 600 && !isExceeded; // 10-20 mins
-                const isCancelled = card.status === "CANCELLED";
-                const isReady = card.status === "READY";
-                const isCooking = card.status === "PREPARING";
-                const isServed = card.status === "SERVED";
+            <div className="kds-grid-main">
+              {viewStyle === "NEW" ? (
+                <div className="modern-kds-wrapper">
+                  {/* Modern Digital KDS Cards */}
+                  <div className="kot-4col-grid">
+                    {filteredTickets.map((card) => {
+                      const currentElapsed = elapsedMap[card.id] || card.initialElapsedSeconds;
+                      const formattedTime = formatTimer(currentElapsed);
+                      const isExceeded = currentElapsed >= 1200; // > 20 mins
+                      const isWarning = currentElapsed >= 600 && !isExceeded; // 10-20 mins
+                      const isCancelled = card.status === "CANCELLED";
+                      const isReady = card.status === "READY";
+                      const isCooking = card.status === "PREPARING";
+                      const isServed = card.status === "SERVED";
 
-                const channelClass = `channel-${String(card.orderType || "DINE_IN").toLowerCase()}`;
+                      const channelClass = `channel-${String(card.orderType || "DINE_IN").toLowerCase()}`;
 
-                return (
-                  <div
-                    key={card.id}
-                    className={`modern-kds-card ${
-                      isCancelled
-                        ? "kds-cancelled"
-                        : isReady
-                        ? "kds-ready"
-                        : isCooking
-                        ? "kds-cooking"
-                        : isServed
-                        ? "kds-served"
-                        : "kds-queued"
-                    }`}
-                  >
-                    {/* Top Bar: Channel Badge + Table/Tag + KOT # on Left, Timer (other time) on Right (In One Line) */}
-                    <div className="kds-card-header">
-                      <div className="kds-header-top-row">
-                        <div className="kds-channel-row">
-                          <span className={`kds-channel-badge ${channelClass}`}>
-                            {card.orderTypeDisplay || card.orderType || "Dine In"}
-                          </span>
-                          {card.orderTag && (
-                            <span className="kds-table-tag">{card.orderTag}</span>
-                          )}
-                          <span className="kds-kot-num">#{card.kotNo}</span>
-                          <span
-                            className="kds-tablet-tag"
-                            style={{
-                              fontSize: "0.68rem",
-                              fontWeight: 700,
-                              color: "#4338ca",
-                              background: "#eef2ff",
-                              border: "1px solid #c7d2fe",
-                              padding: "2px 6px",
-                              borderRadius: "4px",
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "3px",
-                            }}
-                            title="Ordering Tablet/Terminal"
-                          >
-                            📱 {card.tabletName || "Tablet 1"}
-                          </span>
-                        </div>
-
+                      return (
                         <div
-                          className={`kds-timer-badge ${
-                              isCancelled
-                                ? "timer-cancelled"
-                                : isServed
-                                ? "timer-served"
-                                : isExceeded
-                                ? "timer-exceeded"
-                                : isWarning
-                                ? "timer-warning"
-                                : "timer-normal"
+                          key={card.id}
+                          className={`modern-kds-card ${isCancelled
+                              ? "kds-cancelled"
+                              : isReady
+                                ? "kds-ready"
+                                : isCooking
+                                  ? "kds-cooking"
+                                  : isServed
+                                    ? "kds-served"
+                                    : "kds-queued"
                             }`}
-                            title={
-                              isServed
-                                ? `Served (Timer Stopped at ${formattedTime})`
-                                : isCancelled
-                                ? `Cancelled (Timer Stopped at ${formattedTime})`
-                                : `Elapsed: ${formattedTime}`
-                            }
-                          >
-                            <span className="timer-icon">{isServed ? "✓" : isCancelled ? "🛑" : "⏱"}</span>
-                            <span className="timer-val">{formattedTime}</span>
-                          </div>
-                        </div>
-
-                      {/* Sub-row: Ordered time below KOT no on the left */}
-                      {card.createdAt && (
-                        <div className="kds-header-sub-row">
-                          <div
-                            className="kds-order-time-chip"
-                            title="Time when customer ordered"
-                          >
-                            <span>🕒</span>
-                            <span className="kds-order-time-label">Ordered:</span>
-                            <span className="kds-order-time-val">{formatOrderTime(card.createdAt)}</span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Station / Biller row with status pill */}
-                    <div className="kds-station-row">
-                      <span className="kds-station-icon">👨‍🍳</span>
-                      <span className="kds-station-name">{card.biller}</span>
-                      <span className={`kds-status-pill pill-${card.status.toLowerCase()}`}>
-                        {card.status === "QUEUED"
-                          ? "⏳ Queued"
-                          : card.status === "PREPARING"
-                          ? "🔥 Cooking"
-                          : card.status === "READY"
-                          ? "🔔 Food Ready"
-                          : card.status === "SERVED"
-                          ? "✓ Served"
-                          : "❌ Cancelled"}
-                      </span>
-                    </div>
-
-                    {/* Items List */}
-                    <div className="kds-items-list">
-                      {card.items.map((it, idx) => (
-                        <div key={it.id || idx} className="kds-item-entry" style={{ padding: "6px 0", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
-                          <div className="kds-item-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", flex: 1, paddingRight: "8px" }}>
-                              <span className="kds-item-name" style={{ textDecoration: it.quantity === 0 ? "line-through" : "none", color: it.quantity === 0 ? "#94a3b8" : "inherit" }}>
-                                {it.name}
-                              </span>
-                              {it.seatNumber != null && (
+                        >
+                          {/* Top Bar: Channel Badge + Table/Tag + KOT # on Left, Timer (other time) on Right (In One Line) */}
+                          <div className="kds-card-header">
+                            <div className="kds-header-top-row">
+                              <div className="kds-channel-row">
+                                <span className={`kds-channel-badge ${channelClass}`}>
+                                  {card.orderTypeDisplay || card.orderType || "Dine In"}
+                                </span>
+                                {card.orderTag && (
+                                  <span className="kds-table-tag">{card.orderTag}</span>
+                                )}
+                                <span className="kds-kot-num">#{card.kotNo}</span>
                                 <span
-                                  className="kds-seat-tag"
+                                  className="kds-tablet-tag"
                                   style={{
-                                    fontSize: "10px",
-                                    fontWeight: 800,
-                                    background: "#2563eb",
-                                    color: "#ffffff",
-                                    padding: "1px 6px",
+                                    fontSize: "0.68rem",
+                                    fontWeight: 700,
+                                    color: "#4338ca",
+                                    background: "#eef2ff",
+                                    border: "1px solid #c7d2fe",
+                                    padding: "2px 6px",
                                     borderRadius: "4px",
-                                    letterSpacing: "0.4px",
                                     display: "inline-flex",
                                     alignItems: "center",
-                                    gap: "2px",
+                                    gap: "3px",
                                   }}
-                                  title={`Serve to Person / Seat #${it.seatNumber}`}
+                                  title="Ordering Tablet/Terminal"
                                 >
-                                  🪑 Seat {it.seatNumber}
+                                  📱 {card.tabletName || "Tablet 1"}
                                 </span>
-                              )}
+                              </div>
+
+                              <div
+                                className={`kds-timer-badge ${isCancelled
+                                    ? "timer-cancelled"
+                                    : isServed
+                                      ? "timer-served"
+                                      : isExceeded
+                                        ? "timer-exceeded"
+                                        : isWarning
+                                          ? "timer-warning"
+                                          : "timer-normal"
+                                  }`}
+                                title={
+                                  isServed
+                                    ? `Served (Timer Stopped at ${formattedTime})`
+                                    : isCancelled
+                                      ? `Cancelled (Timer Stopped at ${formattedTime})`
+                                      : `Elapsed: ${formattedTime}`
+                                }
+                              >
+                                <span className="timer-icon">{isServed ? "✓" : isCancelled ? "🛑" : "⏱"}</span>
+                                <span className="timer-val">{formattedTime}</span>
+                              </div>
                             </div>
-                            <span className="kds-item-qty" style={{ color: it.quantity === 0 ? "#f87171" : "inherit" }}>
-                              {it.quantity === 0 ? "❌ Void" : `×${it.quantity}`}
+
+                            {/* Sub-row: Ordered time below KOT no on the left */}
+                            {card.createdAt && (
+                              <div className="kds-header-sub-row">
+                                <div
+                                  className="kds-order-time-chip"
+                                  title="Time when customer ordered"
+                                >
+                                  <span>🕒</span>
+                                  <span className="kds-order-time-label">Ordered:</span>
+                                  <span className="kds-order-time-val">{formatOrderTime(card.createdAt)}</span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Status pill */}
+                          <div className="kds-station-row" style={{ justifyContent: "flex-end" }}>
+                            <span className={`kds-status-pill pill-${card.status.toLowerCase()}`}>
+                              {card.status === "QUEUED"
+                                ? "⏳ Queued"
+                                : card.status === "PREPARING"
+                                  ? "🔥 Cooking"
+                                  : card.status === "READY"
+                                    ? "🔔 Food Ready"
+                                    : card.status === "SERVED"
+                                      ? "✓ Served"
+                                      : "❌ Cancelled"}
                             </span>
                           </div>
-                          {it.notes && (
-                            <div
-                              className="kds-item-instruction"
-                              style={{
-                                marginTop: "3px",
-                                fontSize: "11px",
-                                fontWeight: 700,
-                                color: it.notes.includes("CANCEL") ? "#fecaca" : "#fef08a",
-                                background: it.notes.includes("CANCEL") ? "rgba(220, 38, 38, 0.35)" : "rgba(234, 179, 8, 0.15)",
-                                border: it.notes.includes("CANCEL") ? "1px solid rgba(239, 68, 68, 0.6)" : "1px solid rgba(234, 179, 8, 0.35)",
-                                borderRadius: "4px",
-                                padding: "2px 7px",
-                                display: "inline-block",
-                                maxWidth: "100%",
-                                wordBreak: "break-word",
-                              }}
-                            >
-                              {it.notes.includes("CANCEL") ? (
-                                <span>🚨 <strong style={{ color: "#f87171" }}>CANCELLED:</strong> {it.notes}</span>
-                              ) : (
-                                <span>💬 <span style={{ textDecoration: "underline" }}>Chef Note:</span> {it.notes}</span>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
 
-                    {/* Action Buttons */}
-                    <div className="kds-card-footer">
-                      {(card.status === "QUEUED" || card.status === "PREPARING") && (
-                        <button
-                          type="button"
-                          className="kds-btn kds-btn-ready"
-                          onClick={() => handleStatusTransition(card.id, card.kotNo, "READY")}
-                        >
-                          🔔 Food is Ready
-                        </button>
-                      )}
-
-                      {card.status === "READY" && (
-                        <button
-                          type="button"
-                          className="kds-btn kds-btn-serve"
-                          onClick={() => handleStatusTransition(card.id, card.kotNo, "SERVED")}
-                        >
-                          🍽️ Ready to Serve / Mark Served
-                        </button>
-                      )}
-
-                      {card.status === "SERVED" && (
-                        <div className="kds-served-notice">✓ Food Delivered</div>
-                      )}
-
-                      {card.status === "CANCELLED" && (
-                        <div style={{ textAlign: "center", color: "#f87171", fontSize: "11px", fontWeight: 800, padding: "8px 0", background: "rgba(220, 38, 38, 0.2)", borderRadius: "6px", border: "1px solid rgba(239, 68, 68, 0.4)" }}>
-                          ❌ ORDER / KOT CANCELLED
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        ) : (
-          /* Classic Old View (Red top physical slip emulation) */
-          <div className="kot-4col-grid">
-            {filteredTickets.map((card) => {
-              const currentElapsed = elapsedMap[card.id] || card.initialElapsedSeconds;
-              const formattedTime = formatTimer(currentElapsed);
-              const isReady = card.status === "READY";
-
-              return (
-                <div
-                  key={card.id}
-                  className={`kot-ticket-card-box ${card.status === "CANCELLED" ? "is-cancelled-state" : isReady ? "is-ready-state" : card.status === "PREPARING" ? "is-cooking-state" : ""}`}
-                >
-                  {/* Card Red / Amber / Green Header Bar */}
-                  <div
-                    className="card-top-red-bar"
-                    style={{
-                      background:
-                        card.status === "CANCELLED"
-                          ? "#b91c1c"
-                          : card.status === "READY"
-                          ? "#15803d"
-                          : card.status === "PREPARING"
-                          ? "#d97706"
-                          : card.status === "SERVED"
-                          ? "#475569"
-                          : "#dc2626",
-                    }}
-                  >
-                    <div className="badge-order-type">
-                      {card.status === "CANCELLED"
-                        ? "❌ Cancelled"
-                        : card.status === "PREPARING"
-                        ? "👨‍🍳 Cooking"
-                        : card.status === "READY"
-                        ? "🔔 Food Ready"
-                        : card.status === "SERVED"
-                        ? "✓ Served"
-                        : card.orderTypeDisplay || "Dine In"}
-                    </div>
-
-                    <div className="kot-number-block">
-                      <span className="kot-big-num">{card.kotNo}</span>
-                      <span className="kot-no-sublabel">KOT No.</span>
-                    </div>
-
-                    <div className="kot-timer-block">
-                      <span className="kot-time-value">{formattedTime}</span>
-                      <span className="kot-mm-ss-sublabel">{card.status === "SERVED" ? "SERVED" : card.status === "CANCELLED" ? "CANCELLED" : "MM : SS"}</span>
-                    </div>
-                  </div>
-
-                  {/* Card Body / Metadata */}
-                  <div className="card-inner-body">
-                    {/* Optional Token / Bill Tag + Tablet Origin + Order Time */}
-                    <div className="order-tag-line" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        {card.orderTag ? (
-                          <span className="order-tag-text">{card.orderTag}</span>
-                        ) : (
-                          <span className="order-tag-text" style={{ background: "#f8fafc", color: "#64748b", border: "1px solid #e2e8f0" }}>
-                            {card.orderTypeDisplay || "Direct"}
-                          </span>
-                        )}
-                        <span
-                          className="kot-tablet-tag"
-                          style={{
-                            fontSize: "0.72rem",
-                            fontWeight: 700,
-                            color: "#4338ca",
-                            background: "#eef2ff",
-                            padding: "2px 7px",
-                            borderRadius: "4px",
-                            border: "1px solid #c7d2fe",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "3px",
-                          }}
-                          title="Tablet / Terminal where this order was placed"
-                        >
-                          📱 {card.tabletName || "Tablet 1"}
-                        </span>
-                        {card.status !== "CANCELLED" &&
-                          card.items.some((it) => it.quantity > 0 && it.notes?.includes("REPLACE")) && (
-                            <span
-                              style={{
-                                background: "#fef3c7",
-                                color: "#92400e",
-                                border: "1.5px solid #f59e0b",
-                                borderRadius: "4px",
-                                padding: "2px 7px",
-                                fontSize: "0.7rem",
-                                fontWeight: 800,
-                              }}
-                              title="Priority replacement remake requested by customer/cashier"
-                            >
-                              🔄 REPLACE
-                            </span>
-                          )}
-                      </div>
-                      {card.createdAt && (
-                        <span
-                          className="kot-ordered-time"
-                          style={{
-                            fontSize: "0.72rem",
-                            fontWeight: 700,
-                            color: "#0f172a",
-                            background: "#f1f5f9",
-                            padding: "2px 7px",
-                            borderRadius: "4px",
-                            border: "1px solid #cbd5e1",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: "4px",
-                          }}
-                          title="Time when customer ordered"
-                        >
-                          <span style={{ color: "#64748b" }}>🕒 Ordered:</span>
-                          <span style={{ color: "#2563eb", fontWeight: 800 }}>{formatOrderTime(card.createdAt)}</span>
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Table Column Header: Item | Qty. */}
-                    <div className="card-table-header-row">
-                      <span className="th-item">Item</span>
-                      <span className="th-qty">Qty.</span>
-                    </div>
-
-                    {/* Biller / Captain User Line */}
-                    <div className="biller-info-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                        <span className="biller-user-icon">👤</span>
-                        <span className="biller-name-text">{card.biller}</span>
-                        <span style={{ fontSize: "0.68rem", color: "#4f46e5", fontWeight: 700, background: "#f5f3ff", border: "1px solid #ddd6fe", padding: "1px 5px", borderRadius: "3px" }}>
-                          📱 {card.tabletName || "Tablet 1"}
-                        </span>
-                      </div>
-                      {card.createdAt && (
-                        <span style={{ fontSize: "0.68rem", color: "#64748b", fontWeight: 600 }}>
-                          Order Time: {formatOrderTime(card.createdAt)}
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Items List */}
-                    <div className="card-items-scroll-list">
-                      {card.items.map((it, idx) => (
-                        <div key={it.id || idx} className="card-item-entry" style={{ padding: "4px 0", borderBottom: "1px dashed #e2e8f0" }}>
-                          <div className="card-item-line-row">
-                            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", flex: 1, paddingRight: "6px" }}>
-                              <span className="item-title" style={{ fontWeight: 600, textDecoration: it.quantity === 0 ? "line-through" : "none", color: it.quantity === 0 ? "#94a3b8" : "inherit" }}>
-                                {it.name}
-                              </span>
-                              {it.seatNumber != null && (
-                                <span
-                                  className="kot-seat-badge"
-                                  style={{
-                                    fontSize: "10px",
-                                    fontWeight: 800,
-                                    background: "#2563eb",
-                                    color: "#ffffff",
-                                    padding: "1px 6px",
-                                    borderRadius: "4px",
-                                    letterSpacing: "0.4px",
-                                    display: "inline-flex",
-                                    alignItems: "center",
-                                    gap: "2px",
-                                  }}
-                                  title={`Serve to Person / Seat #${it.seatNumber}`}
-                                >
-                                  🪑 Seat {it.seatNumber}
-                                </span>
-                              )}
-                            </div>
-                            <span className="item-qty-number" style={{ color: it.quantity === 0 ? "#dc2626" : "inherit" }}>
-                              {it.quantity === 0 ? "❌ Void" : it.quantity}
-                            </span>
+                          {/* Items List */}
+                          <div className="kds-items-list">
+                            {card.items.map((it, idx) => (
+                              <div key={it.id || idx} className="kds-item-entry" style={{ padding: "6px 0", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
+                                <div className="kds-item-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", flex: 1, paddingRight: "8px" }}>
+                                    <span className="kds-item-name" style={{ textDecoration: it.quantity === 0 ? "line-through" : "none", color: it.quantity === 0 ? "#94a3b8" : "inherit" }}>
+                                      {it.name}
+                                    </span>
+                                    {it.seatNumber != null && (
+                                      <span
+                                        className="kds-seat-tag"
+                                        style={{
+                                          fontSize: "10px",
+                                          fontWeight: 800,
+                                          background: "#2563eb",
+                                          color: "#ffffff",
+                                          padding: "1px 6px",
+                                          borderRadius: "4px",
+                                          letterSpacing: "0.4px",
+                                          display: "inline-flex",
+                                          alignItems: "center",
+                                          gap: "2px",
+                                        }}
+                                        title={`Serve to Person / Seat #${it.seatNumber}`}
+                                      >
+                                        🪑 Seat {it.seatNumber}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="kds-item-qty" style={{ color: it.quantity === 0 ? "#f87171" : "inherit" }}>
+                                    {it.quantity === 0 ? "❌ Void" : `×${it.quantity}`}
+                                  </span>
+                                </div>
+                                {it.notes && (
+                                  <div
+                                    className="kds-item-instruction"
+                                    style={{
+                                      marginTop: "3px",
+                                      fontSize: "11px",
+                                      fontWeight: 700,
+                                      color: it.notes.includes("CANCEL") ? "#fecaca" : "#fef08a",
+                                      background: it.notes.includes("CANCEL") ? "rgba(220, 38, 38, 0.35)" : "rgba(234, 179, 8, 0.15)",
+                                      border: it.notes.includes("CANCEL") ? "1px solid rgba(239, 68, 68, 0.6)" : "1px solid rgba(234, 179, 8, 0.35)",
+                                      borderRadius: "4px",
+                                      padding: "2px 7px",
+                                      display: "inline-block",
+                                      maxWidth: "100%",
+                                      wordBreak: "break-word",
+                                    }}
+                                  >
+                                    {it.notes.includes("CANCEL") ? (
+                                      <span>🚨 <strong style={{ color: "#f87171" }}>CANCELLED:</strong> {it.notes}</span>
+                                    ) : (
+                                      <span>💬 <span style={{ textDecoration: "underline" }}>Chef Note:</span> {it.notes}</span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
                           </div>
-                          {it.notes && (
-                            <div
-                              className="kot-item-notes"
-                              style={{
-                                marginTop: "3px",
-                                fontSize: "11px",
-                                fontWeight: 700,
-                                color: it.notes.includes("CANCEL")
-                                  ? "#991b1b"
-                                  : it.notes.includes("REPLACE")
-                                  ? "#92400e"
-                                  : "#9a3412",
-                                background: it.notes.includes("CANCEL")
-                                  ? "#fee2e2"
-                                  : it.notes.includes("REPLACE")
-                                  ? "#fef3c7"
-                                  : "#ffedd5",
-                                border: it.notes.includes("CANCEL")
-                                  ? "1px solid #f87171"
-                                  : it.notes.includes("REPLACE")
-                                  ? "1.5px solid #f59e0b"
-                                  : "1px solid #fdba74",
-                                borderRadius: "4px",
-                                padding: "2px 7px",
-                                display: "inline-block",
-                                maxWidth: "100%",
-                                wordBreak: "break-word",
-                              }}
-                            >
-                              {it.notes.includes("CANCEL") ? (
-                                <span>🚨 <strong style={{ color: "#dc2626" }}>CANCELLED:</strong> {it.notes}</span>
-                              ) : it.notes.includes("REPLACE") ? (
-                                <span>🔄 <strong style={{ color: "#b45309" }}>REPLACEMENT:</strong> {it.notes}</span>
-                              ) : (
-                                <span>💬 <span style={{ textDecoration: "underline" }}>Chef Note:</span> {it.notes}</span>
-                              )}
-                            </div>
-                          )}
+
+                          {/* Action Buttons */}
+                          <div className="kds-card-footer">
+                            {(card.status === "QUEUED" || card.status === "PREPARING") && (
+                              <button
+                                type="button"
+                                className="kds-btn kds-btn-ready"
+                                onClick={() => handleStatusTransition(card.id, card.kotNo, "READY")}
+                              >
+                                🔔 Food is Ready
+                              </button>
+                            )}
+
+                            {card.status === "READY" && (
+                              <button
+                                type="button"
+                                className="kds-btn kds-btn-serve"
+                                onClick={() => handleStatusTransition(card.id, card.kotNo, "SERVED")}
+                              >
+                                🍽️ Ready to Serve / Mark Served
+                              </button>
+                            )}
+
+                            {card.status === "SERVED" && (
+                              <div className="kds-served-notice">✓ Food Delivered</div>
+                            )}
+
+                            {card.status === "CANCELLED" && (
+                              <div style={{ textAlign: "center", color: "#f87171", fontSize: "11px", fontWeight: 800, padding: "8px 0", background: "rgba(220, 38, 38, 0.2)", borderRadius: "6px", border: "1px solid rgba(239, 68, 68, 0.4)" }}>
+                                ❌ ORDER / KOT CANCELLED
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Card Bottom Progressive Buttons: 1-Click Order is Ready -> Mark Served */}
-                  <div className="card-footer-action-wrap" style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-                    {(card.status === "QUEUED" || card.status === "PREPARING") && (
-                      <button
-                        type="button"
-                        className="btn-food-ready-pill"
-                        style={{ background: "#16a34a", color: "#fff", fontWeight: 800 }}
-                        onClick={() => handleStatusTransition(card.id, card.kotNo, "READY")}
-                      >
-                        🔔 Food is Ready
-                      </button>
-                    )}
-
-                    {card.status === "READY" && (
-                      <button
-                        type="button"
-                        className="btn-food-ready-pill"
-                        style={{ background: "#4f46e5", color: "#fff", fontWeight: 800 }}
-                        onClick={() => handleStatusTransition(card.id, card.kotNo, "SERVED")}
-                      >
-                        🍽️ Ready to Serve / Mark Served
-                      </button>
-                    )}
-
-                    {card.status === "SERVED" && (
-                      <div style={{ textAlign: "center", color: "#10b981", fontSize: "11px", fontWeight: 700, padding: "8px 0" }}>
-                        ✓ Food Delivered to Table
-                      </div>
-                    )}
-
-                    {card.status === "CANCELLED" && (
-                      <div style={{ textAlign: "center", color: "#dc2626", fontSize: "11px", fontWeight: 800, padding: "8px 0", background: "rgba(220, 38, 38, 0.12)", borderRadius: "6px", border: "1px solid rgba(220, 38, 38, 0.3)" }}>
-                        ❌ ORDER / KOT CANCELLED (DO NOT PREPARE)
-                      </div>
-                    )}
+                      );
+                    })}
                   </div>
                 </div>
-              );
-            })}
+              ) : (
+                /* Classic Old View (Red top physical slip emulation) */
+                <div className="kot-4col-grid">
+                  {filteredTickets.map((card) => {
+                    const currentElapsed = elapsedMap[card.id] || card.initialElapsedSeconds;
+                    const formattedTime = formatTimer(currentElapsed);
+                    const isReady = card.status === "READY";
+
+                    return (
+                      <div
+                        key={card.id}
+                        className={`kot-ticket-card-box ${card.status === "CANCELLED" ? "is-cancelled-state" : isReady ? "is-ready-state" : card.status === "PREPARING" ? "is-cooking-state" : ""}`}
+                      >
+                        {/* Card Red / Amber / Green Header Bar */}
+                        <div
+                          className="card-top-red-bar"
+                          style={{
+                            background:
+                              card.status === "CANCELLED"
+                                ? "#b91c1c"
+                                : card.status === "READY"
+                                  ? "#15803d"
+                                  : card.status === "PREPARING"
+                                    ? "#d97706"
+                                    : card.status === "SERVED"
+                                      ? "#475569"
+                                      : "#dc2626",
+                          }}
+                        >
+                          <div className="badge-order-type">
+                            {card.status === "CANCELLED"
+                              ? "❌ Cancelled"
+                              : card.status === "PREPARING"
+                                ? "👨‍🍳 Cooking"
+                                : card.status === "READY"
+                                  ? "🔔 Food Ready"
+                                  : card.status === "SERVED"
+                                    ? "✓ Served"
+                                    : card.orderTypeDisplay || "Dine In"}
+                          </div>
+
+                          <div className="kot-number-block">
+                            <span className="kot-big-num">{card.kotNo}</span>
+                            <span className="kot-no-sublabel">KOT No.</span>
+                          </div>
+
+                          <div className="kot-timer-block">
+                            <span className="kot-time-value">{formattedTime}</span>
+                            <span className="kot-mm-ss-sublabel">{card.status === "SERVED" ? "SERVED" : card.status === "CANCELLED" ? "CANCELLED" : "MM : SS"}</span>
+                          </div>
+                        </div>
+
+                        {/* Card Body / Metadata */}
+                        <div className="card-inner-body">
+                          {/* Optional Token / Bill Tag + Tablet Origin + Order Time */}
+                          <div className="order-tag-line" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                              {card.orderTag ? (
+                                <span className="order-tag-text">{card.orderTag}</span>
+                              ) : (
+                                <span className="order-tag-text" style={{ background: "#f8fafc", color: "#64748b", border: "1px solid #e2e8f0" }}>
+                                  {card.orderTypeDisplay || "Direct"}
+                                </span>
+                              )}
+                              <span
+                                className="kot-tablet-tag"
+                                style={{
+                                  fontSize: "0.72rem",
+                                  fontWeight: 700,
+                                  color: "#4338ca",
+                                  background: "#eef2ff",
+                                  padding: "2px 7px",
+                                  borderRadius: "4px",
+                                  border: "1px solid #c7d2fe",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "3px",
+                                }}
+                                title="Tablet / Terminal where this order was placed"
+                              >
+                                📱 {card.tabletName || "Tablet 1"}
+                              </span>
+                              {card.status !== "CANCELLED" &&
+                                card.items.some((it) => it.quantity > 0 && it.notes?.includes("REPLACE")) && (
+                                  <span
+                                    style={{
+                                      background: "#fef3c7",
+                                      color: "#92400e",
+                                      border: "1.5px solid #f59e0b",
+                                      borderRadius: "4px",
+                                      padding: "2px 7px",
+                                      fontSize: "0.7rem",
+                                      fontWeight: 800,
+                                    }}
+                                    title="Priority replacement remake requested by customer/cashier"
+                                  >
+                                    🔄 REPLACE
+                                  </span>
+                                )}
+                            </div>
+                            {card.createdAt && (
+                              <span
+                                className="kot-ordered-time"
+                                style={{
+                                  fontSize: "0.72rem",
+                                  fontWeight: 700,
+                                  color: "#0f172a",
+                                  background: "#f1f5f9",
+                                  padding: "2px 7px",
+                                  borderRadius: "4px",
+                                  border: "1px solid #cbd5e1",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "4px",
+                                }}
+                                title="Time when customer ordered"
+                              >
+                                <span style={{ color: "#64748b" }}>🕒 Ordered:</span>
+                                <span style={{ color: "#2563eb", fontWeight: 800 }}>{formatOrderTime(card.createdAt)}</span>
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Table Column Header: Item | Qty. */}
+                          <div className="card-table-header-row">
+                            <span className="th-item">Item</span>
+                            <span className="th-qty">Qty.</span>
+                          </div>
+
+                          {/* Items List */}
+                          <div className="card-items-scroll-list">
+                            {card.items.map((it, idx) => (
+                              <div key={it.id || idx} className="card-item-entry" style={{ padding: "4px 0", borderBottom: "1px dashed #e2e8f0" }}>
+                                <div className="card-item-line-row">
+                                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", flex: 1, paddingRight: "6px" }}>
+                                    <span className="item-title" style={{ fontWeight: 600, textDecoration: it.quantity === 0 ? "line-through" : "none", color: it.quantity === 0 ? "#94a3b8" : "inherit" }}>
+                                      {it.name}
+                                    </span>
+                                    {it.seatNumber != null && (
+                                      <span
+                                        className="kot-seat-badge"
+                                        style={{
+                                          fontSize: "10px",
+                                          fontWeight: 800,
+                                          background: "#2563eb",
+                                          color: "#ffffff",
+                                          padding: "1px 6px",
+                                          borderRadius: "4px",
+                                          letterSpacing: "0.4px",
+                                          display: "inline-flex",
+                                          alignItems: "center",
+                                          gap: "2px",
+                                        }}
+                                        title={`Serve to Person / Seat #${it.seatNumber}`}
+                                      >
+                                        🪑 Seat {it.seatNumber}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="item-qty-number" style={{ color: it.quantity === 0 ? "#dc2626" : "inherit" }}>
+                                    {it.quantity === 0 ? "❌ Void" : it.quantity}
+                                  </span>
+                                </div>
+                                {it.notes && (
+                                  <div
+                                    className="kot-item-notes"
+                                    style={{
+                                      marginTop: "3px",
+                                      fontSize: "11px",
+                                      fontWeight: 700,
+                                      color: it.notes.includes("CANCEL")
+                                        ? "#991b1b"
+                                        : it.notes.includes("REPLACE")
+                                          ? "#92400e"
+                                          : "#9a3412",
+                                      background: it.notes.includes("CANCEL")
+                                        ? "#fee2e2"
+                                        : it.notes.includes("REPLACE")
+                                          ? "#fef3c7"
+                                          : "#ffedd5",
+                                      border: it.notes.includes("CANCEL")
+                                        ? "1px solid #f87171"
+                                        : it.notes.includes("REPLACE")
+                                          ? "1.5px solid #f59e0b"
+                                          : "1px solid #fdba74",
+                                      borderRadius: "4px",
+                                      padding: "2px 7px",
+                                      display: "inline-block",
+                                      maxWidth: "100%",
+                                      wordBreak: "break-word",
+                                    }}
+                                  >
+                                    {it.notes.includes("CANCEL") ? (
+                                      <span>🚨 <strong style={{ color: "#dc2626" }}>CANCELLED:</strong> {it.notes}</span>
+                                    ) : it.notes.includes("REPLACE") ? (
+                                      <span>🔄 <strong style={{ color: "#b45309" }}>REPLACEMENT:</strong> {it.notes}</span>
+                                    ) : (
+                                      <span>💬 <span style={{ textDecoration: "underline" }}>Chef Note:</span> {it.notes}</span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Card Bottom Progressive Buttons: 1-Click Order is Ready -> Mark Served */}
+                        <div className="card-footer-action-wrap" style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+                          {(card.status === "QUEUED" || card.status === "PREPARING") && (
+                            <button
+                              type="button"
+                              className="btn-food-ready-pill"
+                              style={{ background: "#16a34a", color: "#fff", fontWeight: 800 }}
+                              onClick={() => handleStatusTransition(card.id, card.kotNo, "READY")}
+                            >
+                              🔔 Food is Ready
+                            </button>
+                          )}
+
+                          {card.status === "READY" && (
+                            <button
+                              type="button"
+                              className="btn-food-ready-pill"
+                              style={{ background: "#4f46e5", color: "#fff", fontWeight: 800 }}
+                              onClick={() => handleStatusTransition(card.id, card.kotNo, "SERVED")}
+                            >
+                              🍽️ Ready to Serve / Mark Served
+                            </button>
+                          )}
+
+                          {card.status === "SERVED" && (
+                            <div style={{ textAlign: "center", color: "#10b981", fontSize: "11px", fontWeight: 700, padding: "8px 0" }}>
+                              ✓ Food Delivered to Table
+                            </div>
+                          )}
+
+                          {card.status === "CANCELLED" && (
+                            <div style={{ textAlign: "center", color: "#dc2626", fontSize: "11px", fontWeight: 800, padding: "8px 0", background: "rgba(220, 38, 38, 0.12)", borderRadius: "6px", border: "1px solid rgba(220, 38, 38, 0.3)" }}>
+                              ❌ ORDER / KOT CANCELLED (DO NOT PREPARE)
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -1792,6 +1778,71 @@ export default function KapMetaKotView({
         /* ------------------------------------------------------------ */
         /* MODERN KDS VIEW STYLES                                       */
         /* ------------------------------------------------------------ */
+        .kds-content-split {
+          display: flex;
+          align-items: flex-start;
+          gap: 14px;
+          width: 100%;
+        }
+        .kds-grid-main {
+          flex: 1;
+          min-width: 0;
+        }
+        .kds-batch-right-panel {
+          width: 260px;
+          flex-shrink: 0;
+          position: sticky;
+          top: 0;
+          max-height: calc(100vh - 180px);
+          overflow-y: auto;
+          background: #ffffff;
+          border: 1.5px solid #e2e8f0;
+          border-top: 4px solid #f59e0b;
+          border-radius: 8px;
+          padding: 10px 12px;
+          box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+        }
+        .kds-batch-right-header {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          font-weight: 800;
+          font-size: 0.85rem;
+          color: #92400e;
+          background: #fef3c7;
+          padding: 6px 10px;
+          border-radius: 6px;
+          margin-bottom: 10px;
+        }
+        .kds-batch-right-list {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+        .kds-batch-right-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          background: #f8fafc;
+          border: 1px solid #cbd5e1;
+          border-radius: 6px;
+          padding: 6px 9px;
+          font-size: 0.8125rem;
+          font-weight: 700;
+          color: #1e293b;
+        }
+        @media (max-width: 960px) {
+          .kds-content-split {
+            flex-direction: column;
+          }
+          .kds-batch-right-panel {
+            width: 100%;
+            position: static;
+            max-height: none;
+          }
+        }
+
         .modern-kds-wrapper {
           display: flex;
           flex-direction: column;
